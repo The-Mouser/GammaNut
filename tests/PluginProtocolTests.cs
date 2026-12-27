@@ -35,20 +35,19 @@ public class PluginProtocolTests
     {
         AppState state = new AppState();
         state.Current.ActiveSlot = 4;
-        state.Put(new Profile { Slot = 1, Name = "Day" });
+        state.Put(new Profile { Slot = 1, Name = "Day", KeyText = "Sunny" });
         state.Put(new Profile
         {
             Slot = 4, Name = "Night",
             Settings = new ColorSettings(ChannelSettings.Default, ChannelSettings.Default, new ChannelSettings(50, 50, 200), 50, 0)
         });
-        string[] fields = PluginProtocol.Describe(state).TrimEnd('\n').Split('\t');
-        Assert.Equal(new[] { "STATE", "1", "4", "1", "Day" }, fields.Take(5));
-        string[] curve = fields[5].Split(',');
-        Assert.Equal(17, curve.Length);
-        Assert.Equal("0", curve.First());
-        Assert.Equal("100", curve.Last());
-        Assert.Equal(new[] { "4", "Night" }, fields.Skip(6).Take(2));
-        Assert.Equal(3, fields[8].Split('/').Length);
-        Assert.Equal(9, fields.Length);
+        string[] fields = PluginProtocol.Describe(state, p => p == null ? "imgD" : "img" + p.Slot).TrimEnd('\n').Split('\t');
+        Assert.Equal(new[]
+        {
+            "STATE", "2", "4",
+            "0", "NVIDIA defaults", "NVIDIA defaults", "imgD",
+            "1", "Day", "Sunny", "img1",
+            "4", "Night", "Night", "img4"
+        }, fields);
     }
 }

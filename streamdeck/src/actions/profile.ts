@@ -7,14 +7,14 @@ import streamDeck, {
 	type WillAppearEvent
 } from "@elgato/streamdeck";
 import { gammaNut } from "../gammanut.js";
-import { keyImage, keyTitle } from "../key-image.js";
+import { keyTitle } from "../key-text.js";
 
 type Settings = {
 	/** The profile's slot in GammaNut, 0 for the NVIDIA defaults, or undefined until one is chosen. */
 	slot?: number;
 };
 
-/** A key for one profile. It follows every change in GammaNut: name, curve, and which profile is active. */
+/** A key for one profile. It follows every change in GammaNut: icon, text, and which profile is active. */
 @action({ UUID: "io.github.the-mouser.gammanut.profile" })
 export class ProfileAction extends SingletonAction<Settings> {
 	constructor() {
@@ -56,11 +56,12 @@ async function show(key: KeyAction<Settings>, { slot }: Settings): Promise<void>
 	const title = !state
 		? "GammaNut\nis off"
 		: profile
-			? keyTitle(profile.name)
+			? keyTitle(profile.text)
 			: slot === undefined
 				? "Choose a\nprofile"
 				: "Deleted\nprofile";
-	await key.setImage(keyImage(profile, profile !== undefined && state?.active === slot, state !== undefined));
+	// Without an image, the key goes back to the plain one in the manifest.
+	await key.setImage(profile && `data:image/png;base64,${profile.image}`);
 	await key.setTitle(title);
 }
 

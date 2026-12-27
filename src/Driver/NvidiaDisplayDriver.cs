@@ -5,33 +5,34 @@ using GammaNut.Core;
 
 namespace GammaNut.Driver
 {
-    /// <summary>Applies colour settings to real monitors: the curve through GDI, vibrance and hue through NVAPI.</summary>
+    /// <summary>
+    /// Applies colour settings to the monitors that an NVIDIA card drives: the curve through GDI, vibrance and
+    /// hue through NVAPI. There is no way to create one without a working NVIDIA card and driver.
+    /// </summary>
     public sealed class NvidiaDisplayDriver : IDisplayDriver
     {
-        private NvApi api;
-        private bool loaded;
-        private string loadProblem;
+        private readonly NvApi api;
         private List<DisplayInfo> displays;
+        private List<DisplayInfo> others;
 
-        /// <summary>True once GammaNut has looked for the NVIDIA driver and not found it.</summary>
-        public bool IsNvidiaMissing
+        private NvidiaDisplayDriver(NvApi api)
         {
-            get { return loaded && api == null; }
+            this.api = api;
         }
 
-        /// <summary>Loads the NVIDIA library at the first real use, so that starting with Windows leaves it alone.</summary>
-        private bool TryFindDisplay(DisplayInfo display, out IntPtr handle)
+        /// <summary>False when no NVIDIA driver is installed at all, so that waiting for one is pointless.</summary>
+        public static bool IsInstalled
         {
-            if (!loaded)
-            {
-                loaded = true;
-                api = NvApi.TryLoad(out loadProblem);
-            }
-            handle = IntPtr.Zero;
-            return api != null && api.TryFindDisplay(display.DeviceName, out handle);
+            get { return NvApi.IsInstalled; }
         }
 
-        /// <summary>Call when monitors are plugged in or modes change.</summary>
+        /// <summary>Returns null, with the reason, when the PC has no NVIDIA card with a working driver.</summary>
+        public static NvidiaDisplayDriver TryOpen(out string problem)
+        {
+            NvApi api = NvApi.TryLoad(out problem);
+            return api == null ? null : new NvidiaDisplayDriver(api);
+        }
+
         public void ForgetDisplays()
         {
             displays = null;
@@ -39,16 +40,35 @@ namespace GammaNut.Driver
 
         public IList<DisplayInfo> GetDisplays()
         {
-            return displays ?? (displays = DisplayCatalog.List());
+            if (displays == null) ListDisplays();
+            return displays;
+        }
+
+        public IList<DisplayInfo> GetOtherDisplays()
+        {
+            if (displays == null) ListDisplays();
+            return others;
+        }
+
+        private void ListDisplays()
+        {
+            displays = new List<DisplayInfo>();
+            others = new List<DisplayInfo>();
+            foreach (DisplayInfo display in DisplayCatalog.List())
+            {
+                IntPtr handle;
+                (api.TryFindDisplay(display.DeviceName, out handle) ? displays : others).Add(display);
+            }
         }
 
         public ApplyProblems Apply(DisplayInfo display, ColorSettings settings, bool withCurve)
         {
+            // Asked again right before every change, because Windows can hand the name to another card's monitor.
+            IntPtr handle;
+            if (!api.TryFindDisplay(display.DeviceName, out handle)) return ApplyProblems.NoDisplay;
+
             ApplyProblems problems = ApplyProblems.None;
             if (withCurve && !GdiGamma.Set(display.DeviceName, GammaCurve.BuildRamp(settings, display))) problems |= ApplyProblems.CurveRefused;
-
-            IntPtr handle;
-            if (!TryFindDisplay(display, out handle)) return problems | ApplyProblems.NotNvidia;
 
             VibranceLevel vibrance;
             if (!api.TryGetVibrance(handle, out vibrance)) problems |= ApplyProblems.VibranceFailed;
@@ -69,21 +89,16 @@ namespace GammaNut.Driver
             return GdiGamma.Matches(display.DeviceName, GammaCurve.BuildRamp(settings, display));
         }
 
-        /// <summary>A plain text summary for bug reports. It holds no user name, path or serial number.</summary>
         public string Describe()
         {
             StringBuilder text = new StringBuilder();
+            text.AppendLine("NVIDIA driver: " + api.DriverVersion);
             ForgetDisplays();
             foreach (DisplayInfo display in GetDisplays())
             {
-                text.AppendLine(display.DeviceName + " " + display.FriendlyName
-                    + (display.IsPrimary ? ", primary" : "") + (display.IsHdr ? ", HDR on, white " + display.WhiteNits.ToString("0") + " nits" : ""));
+                text.AppendLine(DescribeDisplay(display));
                 IntPtr handle;
-                if (!TryFindDisplay(display, out handle))
-                {
-                    text.AppendLine("  not driven by NVIDIA");
-                    continue;
-                }
+                if (!api.TryFindDisplay(display.DeviceName, out handle)) continue;
                 VibranceLevel v;
                 text.AppendLine(api.TryGetVibrance(handle, out v)
                     ? "  vibrance " + v.Current + ", range " + v.Min + " to " + v.Max + ", default " + v.Default
@@ -92,7 +107,14 @@ namespace GammaNut.Driver
                 int angle;
                 text.AppendLine(api.TryGetHue(handle, out angle) ? "  hue " + angle : "  hue not available");
             }
-            return "NVIDIA driver: " + (api == null ? "not available, " + loadProblem : api.DriverVersion) + Environment.NewLine + text;
+            foreach (DisplayInfo display in GetOtherDisplays()) text.AppendLine(DescribeDisplay(display) + ", left alone, not on the NVIDIA card");
+            return text.ToString();
+        }
+
+        private static string DescribeDisplay(DisplayInfo display)
+        {
+            return display.DeviceName + " " + display.FriendlyName + (display.IsPrimary ? ", primary" : "")
+                + (display.IsHdr ? ", HDR on, white " + display.WhiteNits.ToString("0") + " nits" : "");
         }
     }
 }

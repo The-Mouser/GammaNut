@@ -144,7 +144,7 @@ namespace GammaNut.App
             if (!name.Focused || shownSlot != profile.Slot) name.Text = profile.Name;
             hotkey.Hotkey = profile.Hotkey;
 
-            monitors.Show(controller.Displays, profile);
+            monitors.Show(controller.Displays, controller.OtherDisplays, profile);
             if (shownSlot != profile.Slot) channel.Select(AllChannels);
             ShowSliders(profile.Shown);
             apply.Enabled = cancel.Enabled = profile.Preview != null;
@@ -201,16 +201,14 @@ namespace GammaNut.App
             if (controller.StorageProblem != null) text = controller.StorageProblem;
             else if (controller.LeftOffAfterCrash)
                 text = "GammaNut or Windows stopped suddenly last time, so your profile was left off. Pick it to use it again.";
+            else if (controller.Displays.Count == 0)
+                text = "No monitor is connected to the NVIDIA card. If you just updated its driver, restart GammaNut.";
             else if ((problems & ApplyProblems.NoDisplay) != 0) text = "That monitor is not connected.";
             else if (controller.IsWaiting) text = "Waiting a moment for Windows and the monitors to get ready.";
-            else if (controller.IsNvidiaMissing)
-                text = "No NVIDIA driver was found. Brightness, contrast and gamma work, but vibrance and hue do not.";
             else if ((problems & ApplyProblems.CurveRefused) != 0)
                 text = WindowsSettings.FullRangeAllowed
                     ? "Windows refused this curve. If you just allowed strong curves, restart Windows."
                     : "Windows refused this curve because it is very strong.";
-            else if ((problems & ApplyProblems.NotNvidia) != 0)
-                text = "A monitor here is not connected to the NVIDIA card, so its vibrance and hue stay the same.";
             else if ((problems & (ApplyProblems.VibranceFailed | ApplyProblems.HueFailed)) != 0)
                 text = "The NVIDIA driver did not accept the vibrance or hue setting.";
             else if (controller.RefusedHotkeys.Count > 0)
@@ -273,6 +271,9 @@ namespace GammaNut.App
 
             Label title = NewLabel("Color settings", Theme.Text, Theme.Title);
             title.SetBounds(pad, Theme.Px(18), Theme.Px(260), Theme.Px(32));
+            FlatButton key = new FlatButton("Stream Deck key...", false);
+            key.SetBounds(pad + width - Theme.Px(150), Theme.Px(18), Theme.Px(150), Theme.Px(32));
+            key.Click += delegate { controller.EditKey(this); };
 
             Panel nameFrame = new Panel { BackColor = Theme.Field };
             name.BorderStyle = BorderStyle.None;
@@ -360,7 +361,7 @@ namespace GammaNut.App
             status.SetBounds(area.X + pad, area.Height - Theme.Px(52), width - Theme.Px(180), Theme.Px(40));
             unlock.Click += delegate { Unlock(); };
 
-            editor.Controls.AddRange(new Control[] { title, apply, cancel, restore, delete });
+            editor.Controls.AddRange(new Control[] { title, key, apply, cancel, restore, delete });
             Controls.Add(editor);
             Controls.Add(status);
             Controls.Add(unlock);

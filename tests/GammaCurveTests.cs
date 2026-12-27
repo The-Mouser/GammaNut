@@ -26,6 +26,24 @@ public class GammaCurveTests
         }
     }
 
+    [Theory]
+    [InlineData(50, 50, 100)]
+    [InlineData(50, 55, 180)] // The top of this curve is flat, so lowering only the last entry would make it fall.
+    [InlineData(100, 100, 280)]
+    [InlineData(0, 0, 30)]
+    public void LoweringTheEndsKeepsTheCurveRising(int brightness, int contrast, int gamma)
+    {
+        ushort[] curve = GammaCurve.Build(new ChannelSettings(brightness, contrast, gamma));
+        ushort[] ramp = curve.Concat(curve).Concat(curve).ToArray();
+        for (int amount = 0; amount < 5; amount++)
+        {
+            ushort[] lowered = GammaCurve.LowerEnds(ramp, amount);
+            Assert.Equal(curve[255] - amount, lowered[767]);
+            Assert.True(GammaCurve.RoughlyEqual(ramp, lowered, amount));
+            for (int i = 0; i < lowered.Length; i++) Assert.True(i % 256 == 0 || lowered[i] >= lowered[i - 1], $"falls at {i}");
+        }
+    }
+
     [Fact]
     public void SlidersMoveTheMiddleTheWayTheirNamesSay()
     {

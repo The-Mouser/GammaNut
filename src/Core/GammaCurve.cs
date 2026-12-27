@@ -71,6 +71,21 @@ namespace GammaNut.Core
             return ramp;
         }
 
+        /// <summary>
+        /// A copy with the end of each channel a little lower. Entries before it come down with it, because a
+        /// table that falls anywhere can be refused.
+        /// </summary>
+        public static ushort[] LowerEnds(ushort[] ramp, int amount)
+        {
+            ushort[] lowered = (ushort[])ramp.Clone();
+            for (int start = 0; start < lowered.Length; start += Points)
+            {
+                ushort end = (ushort)Math.Max(0, lowered[start + Points - 1] - amount);
+                for (int i = start; i < start + Points; i++) lowered[i] = Math.Min(lowered[i], end);
+            }
+            return lowered;
+        }
+
         private static ushort ToEntry(double level)
         {
             return (ushort)Math.Round(Math.Max(0, Math.Min(1, level)) * ushort.MaxValue);

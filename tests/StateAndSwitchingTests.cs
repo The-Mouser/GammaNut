@@ -18,6 +18,12 @@ public class StateAndSwitchingTests
 
         public IList<DisplayInfo> GetDisplays() { return Displays; }
 
+        public IList<DisplayInfo> GetOtherDisplays() { return new DisplayInfo[0]; }
+
+        public void ForgetDisplays() { }
+
+        public string Describe() { return ""; }
+
         public readonly List<string> Calls = new List<string>();
         public bool RefusesCurves;
 
@@ -456,22 +462,73 @@ public class StateAndSwitchingTests
     [Fact]
     public void AStartThatEndedAbruptlyIsNoticedOnce()
     {
-        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-        string path = Path.Combine(folder, "starting.txt");
-        try
+        InTemporaryFolder(delegate(string path)
         {
+            List<ColorSettings> colors = new List<ColorSettings> { Brighter(70) };
             StartGuard first = new StartGuard(path);
             Assert.False(first.LastRunBroke);
-            first.Begin();
+            Assert.True(first.Watch(colors));
             Assert.True(new StartGuard(path).LastRunBroke);
 
             StartGuard third = new StartGuard(path);
             Assert.False(third.LastRunBroke);
-            third.Begin();
+            third.Watch(colors);
             third.End();
             Assert.False(new StartGuard(path).LastRunBroke);
-        }
-        finally { Directory.Delete(folder, true); }
+        });
+    }
+
+    [Fact]
+    public void ColorsAreGuardedUntilTheyHaveLasted()
+    {
+        InTemporaryFolder(delegate(string path)
+        {
+            List<ColorSettings> one = new List<ColorSettings> { Brighter(60) }, two = new List<ColorSettings> { Brighter(70) };
+            StartGuard guard = new StartGuard(path);
+            Assert.False(guard.Watch(new List<ColorSettings> { ColorSettings.Default }));
+            Assert.False(File.Exists(path));
+
+            Assert.True(guard.Watch(one));
+            guard.Survived();
+            Assert.False(File.Exists(path));
+            Assert.False(guard.Watch(one));
+
+            // Later in the same run, a profile that is new on screen is guarded again.
+            Assert.True(guard.Watch(two));
+            Assert.True(File.Exists(path));
+            // Going back in time proves nothing about it.
+            Assert.False(guard.Watch(one));
+            Assert.True(File.Exists(path));
+            guard.Survived();
+            Assert.True(guard.Watch(two));
+        });
+    }
+
+    private static void InTemporaryFolder(Action<string> test)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try { test(Path.Combine(folder, "starting.txt")); }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void TheKeyIconAndTextSurviveSaving()
+    {
+        Add(1, 60);
+        Add(2, 60);
+        Add(3, 60);
+        state.Get(1).KeyIcon = "Moon";
+        state.Get(1).KeyText = "Caves";
+        state.Get(2).KeyIcon = KeyIcons.NameFor(new byte[] { 1, 2, 3 });
+        state.Get(2).KeyText = "";
+        AppState loaded = AppState.FromText(state.ToText());
+        Assert.Equal("Moon", loaded.Get(1).KeyIcon);
+        Assert.Equal("Caves", loaded.Get(1).KeyText);
+        Assert.Equal(state.Get(2).KeyIcon, loaded.Get(2).KeyIcon);
+        Assert.Equal("", loaded.Get(2).KeyText);
+        Assert.Equal(KeyIcons.Curve, loaded.Get(3).KeyIcon);
+        Assert.Null(loaded.Get(3).KeyText);
+        Assert.DoesNotContain("Key", ProfileShare.Export(state.Configured));
     }
 
     [Fact]

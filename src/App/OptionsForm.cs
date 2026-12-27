@@ -60,7 +60,11 @@ namespace GammaNut.App
             FlatButton close = new FlatButton("Close", true) { DialogResult = DialogResult.OK };
             close.SetBounds(ClientSize.Width - Theme.Px(130), copy.Top, Theme.Px(110), Theme.Px(32));
             CancelButton = close;
+            FlatButton about = new FlatButton("About...", false);
+            about.SetBounds(close.Left - Theme.Px(108), copy.Top, Theme.Px(100), Theme.Px(32));
+            about.Click += delegate { controller.ShowAbout(this); };
             Controls.Add(copy);
+            Controls.Add(about);
             Controls.Add(close);
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -15,6 +16,8 @@ namespace GammaNut.Driver
     {
         private const int Ok = 0;
         private const int MaxDisplays = 128;
+        private const int MaxCards = 64;
+        private const string FileName = "nvapi64.dll";
 
         private readonly EnumDisplay enumDisplay;
         private readonly GetDisplayName getDisplayName;
@@ -39,27 +42,40 @@ namespace GammaNut.Driver
             getDriverVersion = Load<GetDriverVersion>(0x2926AAAD);
         }
 
-        /// <summary>Returns null, with the reason, when the PC has no working NVIDIA driver.</summary>
+        public static bool IsInstalled
+        {
+            get { return File.Exists(Path.Combine(Environment.SystemDirectory, FileName)); }
+        }
+
+        /// <summary>Returns null, with the reason, when the PC has no NVIDIA card with a working driver.</summary>
         public static NvApi TryLoad(out string problem)
         {
             try
             {
                 Initialize initialize = Load<Initialize>(0x0150E828);
                 int status = initialize == null ? -1 : initialize();
-                problem = status == Ok ? null : "NVAPI did not start (status " + status + ")";
-                return status == Ok ? new NvApi() : null;
+                if (status != Ok)
+                {
+                    problem = "the NVIDIA driver did not start, status " + status;
+                    return null;
+                }
+                EnumPhysicalGpus enumCards = Load<EnumPhysicalGpus>(0xE5AC921F);
+                uint cards = 0;
+                status = enumCards == null ? -1 : enumCards(new IntPtr[MaxCards], out cards);
+                problem = status == Ok && cards > 0 ? null : "the NVIDIA driver found no card, status " + status;
+                return problem == null ? new NvApi() : null;
             }
             catch (DllNotFoundException)
             {
-                problem = "nvapi64.dll was not found";
+                problem = "no NVIDIA driver is installed";
             }
             catch (EntryPointNotFoundException)
             {
-                problem = "nvapi64.dll has no nvapi_QueryInterface";
+                problem = "the NVIDIA driver is not complete";
             }
             catch (BadImageFormatException)
             {
-                problem = "nvapi64.dll could not be loaded";
+                problem = "the NVIDIA driver could not be loaded";
             }
             return null;
         }
@@ -169,7 +185,7 @@ namespace GammaNut.Driver
         }
 
         // Only System32 is searched, so a file dropped beside the app cannot pose as the driver.
-        [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(FileName, EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern IntPtr QueryInterface(uint id);
 
@@ -202,6 +218,9 @@ namespace GammaNut.Driver
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int Initialize();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int EnumPhysicalGpus([Out, MarshalAs(UnmanagedType.LPArray, SizeConst = MaxCards)] IntPtr[] cards, out uint count);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int EnumDisplay(int index, out IntPtr display);

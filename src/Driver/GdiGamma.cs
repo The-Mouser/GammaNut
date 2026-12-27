@@ -22,13 +22,9 @@ namespace GammaNut.Driver
         public static bool Set(string deviceName, ushort[] ramp)
         {
             // Some drivers skip a table that equals the last one, even after sleep has wiped the hardware copy.
-            // Moving the final entries by an invisible amount makes each table unique.
+            // Moving the final entries by an invisible amount makes each table differ from the one before.
             nudge = (nudge + 1) % 5;
-            ushort[] unique = (ushort[])ramp.Clone();
-            for (int last = GammaCurve.Points - 1; last < unique.Length; last += GammaCurve.Points)
-            {
-                unique[last] = (ushort)(unique[last] > ushort.MaxValue - 5 ? unique[last] - nudge : unique[last] + nudge);
-            }
+            ushort[] unique = GammaCurve.LowerEnds(ramp, nudge);
 
             IntPtr dc = CreateDC(deviceName, deviceName, null, IntPtr.Zero);
             if (dc == IntPtr.Zero) return false;
