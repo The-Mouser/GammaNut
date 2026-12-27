@@ -1,0 +1,26 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: dotnet test tests/GammaNut.Tests.csproj
+      - name: Build with the compiler that ships in Windows
+        shell: cmd
+        run: build.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GammaNut
+          path: |
+            GammaNut.exe
+            README.md
+            LICENSE
