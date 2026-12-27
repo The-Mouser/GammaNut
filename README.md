@@ -12,7 +12,8 @@ driver installed, and does not start without one.
 
 ## Get started
 
-1. Download `GammaNut.zip` from Releases and extract it to a folder you will keep.
+1. Download the zip from the [latest release](https://github.com/The-Mouser/GammaNut/releases/latest) and extract it to a
+   folder you will keep.
 2. Run `GammaNut.exe`. Windows may say it does not recognize the app, because the file is not signed. Choose
    **More info**, then **Run anyway**.
 3. Choose **Add profile**, give it a name and a hotkey, and move the sliders. Every change shows on screen at once as
