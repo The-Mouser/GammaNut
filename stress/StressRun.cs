@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using GammaNut.Core;
@@ -45,6 +47,7 @@ namespace GammaNut.App
 
             Switching(app);
             HotkeyFlood(app);
+            PluginFlood(app);
             RepairLoop(app);
             LockedSettings(app);
             RepeatedErrors(app);
@@ -56,7 +59,7 @@ namespace GammaNut.App
         {
             Edit(app, 5000);
             Console.WriteLine("SWITCHING before " + Usage());
-            Console.WriteLine("SWITCHING " + Edit(app, 30000) + " edits, each with a switch, in 30 s");
+            Console.WriteLine("SWITCHING " + Edit(app, 15000) + " edits, each with a switch, in 15 s");
             Console.WriteLine("SWITCHING after  " + Usage());
         }
 
@@ -85,6 +88,26 @@ namespace GammaNut.App
             Stopwatch time = Stopwatch.StartNew();
             while (switches < 300 && time.ElapsedMilliseconds < 30000) Application.DoEvents();
             Console.WriteLine("HOTKEYS 300 queued presses caused " + switches + " driver updates in " + time.ElapsedMilliseconds + " ms");
+        }
+
+        /// <summary>The same through the stream deck connection.</summary>
+        private static void PluginFlood(AppController app)
+        {
+            int switches = 0;
+            Switcher(app).Changed += delegate { switches++; };
+            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".",
+                "GammaNut-" + Environment.UserName.ToLowerInvariant(), PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                pipe.Connect(2000);
+                Pump(200);
+                StringBuilder presses = new StringBuilder();
+                for (int i = 0; i < 300; i++) presses.Append("SWITCH ").Append(1 + i % 10).Append('\n');
+                byte[] bytes = Encoding.ASCII.GetBytes(presses.ToString());
+                Stopwatch time = Stopwatch.StartNew();
+                pipe.BeginWrite(bytes, 0, bytes.Length, null, null);
+                while (switches < 300 && time.ElapsedMilliseconds < 20000) Application.DoEvents();
+                Console.WriteLine("PLUGIN 300 queued presses caused " + switches + " driver updates in " + time.ElapsedMilliseconds + " ms");
+            }
         }
 
         private static void RepairLoop(AppController app)

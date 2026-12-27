@@ -21,7 +21,7 @@ jobs:
         run: >
           %WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe /platform:x64 /optimize+
           /main:GammaNut.App.StressRun /out:StressRun.exe /win32manifest:assets\app.manifest
-          /resource:assets\GammaNut.ico,GammaNut.ico /reference:System.dll /reference:System.Drawing.dll
+          /resource:assets\GammaNut.ico,GammaNut.ico /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll
           /reference:System.Windows.Forms.dll /recurse:src\*.cs /recurse:stress\*.cs
       - name: Run
         shell: cmd
