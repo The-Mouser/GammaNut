@@ -57,7 +57,7 @@ namespace GammaNut.App
                 Console.WriteLine("GammaNut has settings on this PC. Run this on a throwaway machine only.");
                 return 2;
             }
-            if (arguments.Length == 1) return CrashRun.Run(arguments[0]);
+            if (arguments.Length == 2) return CrashRun.Run(arguments[0], arguments[1]);
 
             MethodInfo report = typeof(Program).GetMethod("Report", BindingFlags.NonPublic | BindingFlags.Static);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

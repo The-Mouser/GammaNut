@@ -18,8 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Without an argument it stresses the app from inside. With one it kills that program and restarts it.
-        argument: ["", GammaNut.exe]
+        # Without arguments it stresses the app from inside. With them it kills that program and restarts it.
+        argument: ["", GammaNut.exe after-start, GammaNut.exe late, GammaNut.exe driver-call, GammaNut.exe driver-start]
     steps:
       - uses: actions/checkout@v4
       - name: Build the app

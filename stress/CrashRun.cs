@@ -21,14 +21,19 @@ namespace GammaNut.App
         private static readonly string Log = Path.Combine(Path.GetTempPath(), "nvapi-calls.txt");
         private static string program;
 
-        public static int Run(string path)
+        /// <param name="test">Which of the four crashes to try.</param>
+        public static int Run(string path, string test)
         {
             program = path;
-            CrashAfterStart();
-            LateCrash();
-            CrashInDriverCall();
-            CrashInDriverStart();
-            return 0;
+            Directory.CreateDirectory(Program.DataFolder);
+            switch (test)
+            {
+                case "after-start": CrashAfterStart(); return 0;
+                case "late": LateCrash(); return 0;
+                case "driver-call": CrashInDriverCall(); return 0;
+                case "driver-start": CrashInDriverStart(); return 0;
+                default: return 4;
+            }
         }
 
         private static void CrashAfterStart()
