@@ -54,23 +54,25 @@ namespace GammaNut.App
 
         private static void Switching(AppController app)
         {
-            Edit(app, 300);
-            string before = Usage();
-            Stopwatch time = Stopwatch.StartNew();
             Edit(app, 5000);
-            Console.WriteLine("SWITCHING before " + before);
-            Console.WriteLine("SWITCHING after  " + Usage() + ", " + time.ElapsedMilliseconds + " ms for 5000 edits and 5000 switches");
+            Console.WriteLine("SWITCHING before " + Usage());
+            Console.WriteLine("SWITCHING " + Edit(app, 30000) + " edits, each with a switch, in 30 s");
+            Console.WriteLine("SWITCHING after  " + Usage());
         }
 
-        private static void Edit(AppController app, int times)
+        /// <summary>Edits and switches as fast as the app allows. Returns how many times it managed.</summary>
+        private static int Edit(AppController app, int milliseconds)
         {
-            for (int i = 0; i < times; i++)
+            Stopwatch time = Stopwatch.StartNew();
+            int i = 0;
+            for (; time.ElapsedMilliseconds < milliseconds; i++)
             {
                 app.Edit(new ColorSettings(new ChannelSettings(i % 101, 50, 100), ChannelSettings.Default,
                     ChannelSettings.Default, i % 101, i % 360));
                 app.Activate(1 + i % 10);
                 Application.DoEvents();
             }
+            return i;
         }
 
         /// <summary>A stuck macro key: Windows queues every press, and each one reaches the driver.</summary>
@@ -79,10 +81,10 @@ namespace GammaNut.App
             int switches = 0;
             Switcher(app).Changed += delegate { switches++; };
             IntPtr window = ((NativeWindow)Field(app, "hotkeys")).Handle;
-            for (int i = 0; i < 2000; i++) PostMessage(window, WmHotkey, new IntPtr(1 + i % 10), IntPtr.Zero);
+            for (int i = 0; i < 300; i++) PostMessage(window, WmHotkey, new IntPtr(1 + i % 10), IntPtr.Zero);
             Stopwatch time = Stopwatch.StartNew();
-            Application.DoEvents();
-            Console.WriteLine("HOTKEYS 2000 queued presses caused " + switches + " driver updates in " + time.ElapsedMilliseconds + " ms");
+            while (switches < 300 && time.ElapsedMilliseconds < 30000) Application.DoEvents();
+            Console.WriteLine("HOTKEYS 300 queued presses caused " + switches + " driver updates in " + time.ElapsedMilliseconds + " ms");
         }
 
         private static void RepairLoop(AppController app)

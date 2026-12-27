@@ -13,7 +13,7 @@ permissions:
 jobs:
   stress:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - name: Build
