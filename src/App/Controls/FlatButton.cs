@@ -20,9 +20,22 @@ namespace GammaNut.App.Controls
             Cursor = Cursors.Hand;
         }
 
+        private bool opensList;
+
+        /// <summary>Gives the button the look of a field that opens a list.</summary>
+        protected void MakeChoice()
+        {
+            opensList = true;
+            TextAlign = ContentAlignment.MiddleLeft;
+            BackColor = Theme.Field;
+            AutoEllipsis = true;
+            Padding = new Padding(Theme.Px(4), 0, Theme.Px(20), 0);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            if (opensList) Theme.DrawArrow(e.Graphics, Width - Theme.Px(16), Height / 2);
             if (!Enabled)
             {
                 // Windows draws disabled text almost black, which cannot be read on a dark button.
@@ -46,21 +59,13 @@ namespace GammaNut.App.Controls
         public ChoiceButton(string accessibleName) : base("", false)
         {
             AccessibleName = accessibleName;
-            TextAlign = ContentAlignment.MiddleLeft;
-            BackColor = Theme.Field;
-            AutoEllipsis = true;
-            Padding = new Padding(Theme.Px(4), 0, Theme.Px(20), 0);
+            MakeChoice();
             DarkMenu.Apply(menu);
         }
 
         public event System.EventHandler Chosen;
 
         public object Choice { get; private set; }
-
-        public void ClearChoices()
-        {
-            menu.Items.Clear();
-        }
 
         public void AddChoice(string text, object value)
         {
@@ -91,12 +96,6 @@ namespace GammaNut.App.Controls
             base.OnClick(e);
             menu.MinimumSize = new Size(Width, 0);
             menu.Show(this, new Point(0, Height));
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Theme.DrawArrow(e.Graphics, Width - Theme.Px(16), Height / 2);
         }
 
         protected override void Dispose(bool disposing)

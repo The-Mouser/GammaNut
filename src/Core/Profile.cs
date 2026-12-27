@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
@@ -12,10 +14,20 @@ namespace GammaNut.Core
         public string Name = "";
         public Hotkey Hotkey;
 
-        /// <summary>The monitor this profile changes, or an empty string for every monitor.</summary>
-        public string DisplayId = "";
+        /// <summary>The monitors this profile changes. Empty means every monitor.</summary>
+        public IList<string> DisplayIds = new string[0];
 
         public ColorSettings Settings = ColorSettings.Default;
+
+        public bool Covers(string displayId)
+        {
+            if (DisplayIds.Count == 0) return true;
+            foreach (string id in DisplayIds)
+            {
+                if (string.Equals(id, displayId, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
 
         public Profile Clone()
         {

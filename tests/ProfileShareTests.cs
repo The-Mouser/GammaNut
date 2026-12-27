@@ -19,7 +19,7 @@ public class ProfileShareTests
             Slot = 3,
             Name = name,
             Hotkey = Hotkey.Parse("Ctrl+Alt+3"),
-            DisplayId = @"\\?\DISPLAY#SECRET",
+            DisplayIds = new[] { @"\\?\DISPLAY#SECRET" },
             Settings = new ColorSettings(new ChannelSettings(40, 55, 130), new ChannelSettings(50, 55, 130),
                 new ChannelSettings(60, 55, 95), 80, 12)
         };
@@ -139,7 +139,7 @@ public class ProfileShareTests
                 Assert.InRange(p.Settings.Vibrance, 0, 100);
                 Assert.InRange(p.Settings.Hue, 0, 359);
                 Assert.InRange(p.Settings.Red.GammaHundredths, 30, 280);
-                Assert.True(p.Hotkey.IsEmpty && p.DisplayId == "" && p.Slot == 0);
+                Assert.True(p.Hotkey.IsEmpty && p.DisplayIds.Count == 0 && p.Slot == 0);
             }
         }
         Assert.True(accepted > 0, "The damage never left a valid file, so the limits were not exercised.");

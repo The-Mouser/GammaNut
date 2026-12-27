@@ -44,8 +44,8 @@ namespace GammaNut.Driver
 
         public ApplyProblems Apply(DisplayInfo display, ColorSettings settings)
         {
-            ApplyProblems problems = display.IsHdr ? ApplyProblems.Hdr : ApplyProblems.None;
-            if (!GdiGamma.Set(display.DeviceName, GammaCurve.BuildRamp(settings))) problems |= ApplyProblems.CurveRefused;
+            ApplyProblems problems = ApplyProblems.None;
+            if (!GdiGamma.Set(display.DeviceName, GammaCurve.BuildRamp(settings, display))) problems |= ApplyProblems.CurveRefused;
 
             IntPtr handle;
             if (api == null || !api.TryFindDisplay(display.DeviceName, out handle)) return problems | ApplyProblems.NotNvidia;
@@ -66,7 +66,7 @@ namespace GammaNut.Driver
 
         public bool IsApplied(DisplayInfo display, ColorSettings settings)
         {
-            if (!GdiGamma.Matches(display.DeviceName, GammaCurve.BuildRamp(settings))) return false;
+            if (!GdiGamma.Matches(display.DeviceName, GammaCurve.BuildRamp(settings, display))) return false;
 
             IntPtr handle;
             if (api == null || !api.TryFindDisplay(display.DeviceName, out handle)) return true;
@@ -85,7 +85,7 @@ namespace GammaNut.Driver
             foreach (DisplayInfo display in GetDisplays())
             {
                 text.AppendLine(display.DeviceName + " " + display.FriendlyName
-                    + (display.IsPrimary ? ", primary" : "") + (display.IsHdr ? ", HDR on" : ""));
+                    + (display.IsPrimary ? ", primary" : "") + (display.IsHdr ? ", HDR on, white " + display.WhiteNits.ToString("0") + " nits" : ""));
                 IntPtr handle;
                 if (api == null || !api.TryFindDisplay(display.DeviceName, out handle))
                 {

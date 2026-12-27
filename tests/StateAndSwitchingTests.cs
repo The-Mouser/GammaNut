@@ -39,10 +39,10 @@ public class StateAndSwitchingTests
         switcher = new ProfileSwitcher(driver, state);
     }
 
-    private ColorSettings Add(int slot, int vibrance, string display = "")
+    private ColorSettings Add(int slot, int vibrance, params string[] displays)
     {
         ColorSettings settings = new ColorSettings(ChannelSettings.Default, ChannelSettings.Default, ChannelSettings.Default, vibrance, 0);
-        state.Put(new Profile { Slot = slot, Name = "P" + slot, DisplayId = display, Settings = settings });
+        state.Put(new Profile { Slot = slot, Name = "P" + slot, DisplayIds = displays, Settings = settings });
         return settings;
     }
 
@@ -105,11 +105,67 @@ public class StateAndSwitchingTests
     }
 
     [Fact]
+    public void AProfileCanCoverSeveralMonitorsButNotAll()
+    {
+        driver.Displays.Add(new DisplayInfo { Id = "chat", DeviceName = "3", FriendlyName = "Chat" });
+        ColorSettings game = Add(1, 90, "left", "right");
+        switcher.Activate(1);
+        Assert.Equal(game, driver.Screen["left"]);
+        Assert.Equal(game, driver.Screen["right"]);
+        Assert.False(driver.Screen.ContainsKey("chat"));
+    }
+
+    [Fact]
+    public void SwitchBackUndoesTheLastSwitchOnTheMonitorItChanged()
+    {
+        ColorSettings game = Add(1, 90, "left"), chat = Add(2, 60, "right");
+        switcher.Activate(1);
+        switcher.Activate(2);
+        switcher.SwitchBack();
+        Assert.Equal(game, driver.Screen["left"]);
+        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+        switcher.SwitchBack();
+        Assert.Equal(game, driver.Screen["left"]);
+        Assert.Equal(chat, driver.Screen["right"]);
+    }
+
+    [Fact]
+    public void EditingDoesNotLoseThePlaceToSwitchBackTo()
+    {
+        ColorSettings one = Add(1, 60);
+        Add(2, 90);
+        switcher.Activate(1);
+        switcher.Activate(2);
+        state.Get(2).Settings = ColorSettings.Default;
+        switcher.Activate(2);
+        switcher.Activate(2);
+        switcher.SwitchBack();
+        Assert.Equal(one, driver.Screen["left"]);
+    }
+
+    [Fact]
+    public void AMonitorThatComesBackGetsItsProfileAgain()
+    {
+        ColorSettings game = Add(1, 90, "right");
+        switcher.Activate(1);
+        DisplayInfo right = driver.Displays[1];
+        driver.Displays.RemoveAt(1);
+        driver.Screen.Clear();
+        switcher.Reapply();
+        Assert.Empty(driver.Screen);
+        right.DeviceName = "7";
+        driver.Displays.Insert(0, right);
+        switcher.Reapply();
+        Assert.Equal(game, driver.Screen["right"]);
+        Assert.False(driver.Screen.ContainsKey("left"));
+    }
+
+    [Fact]
     public void MovingAProfileResetsTheMonitorItLeaves()
     {
         ColorSettings one = Add(1, 90);
         switcher.Activate(1);
-        switcher.MoveToDisplay(1, "right");
+        switcher.MoveToDisplays(1, new[] { "right" });
         Assert.Equal(ColorSettings.Default, driver.Screen["left"]);
         Assert.Equal(one, driver.Screen["right"]);
     }
@@ -145,6 +201,25 @@ public class StateAndSwitchingTests
     }
 
     [Fact]
+    public void RepairGivesWayToAProgramThatKeepsChangingTheColors()
+    {
+        Add(1, 60);
+        switcher.Activate(1);
+        for (int i = 0; i < ProfileSwitcher.MaxRepairsInARow; i++)
+        {
+            driver.Screen["right"] = ColorSettings.Default;
+            Assert.Equal(1, switcher.RepairIfChanged());
+        }
+        driver.Screen["right"] = ColorSettings.Default;
+        Assert.Equal(0, switcher.RepairIfChanged());
+        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+
+        switcher.Activate(1);
+        driver.Screen["right"] = ColorSettings.Default;
+        Assert.Equal(1, switcher.RepairIfChanged());
+    }
+
+    [Fact]
     public void DeletingTheActiveProfileReturnsToDefaults()
     {
         Add(1, 90);
@@ -152,7 +227,7 @@ public class StateAndSwitchingTests
         switcher.Delete(1);
         Assert.Equal(ColorSettings.Default, driver.Screen["left"]);
         Assert.Empty(state.Configured);
-        Assert.Equal(0, state.PreviousSlot);
+        Assert.Equal(0, state.Previous.ActiveSlot);
     }
 
     [Fact]
@@ -176,20 +251,25 @@ public class StateAndSwitchingTests
             Add(1, 60);
             state.Put(new Profile
             {
-                Slot = 10, Name = "Nuit été", Hotkey = Hotkey.Parse("F13"), DisplayId = @"\\?\DISPLAY#GSM5B7F#5&1&0&UID4352#{e6f07b5f}",
+                Slot = 10, Name = "Nuit été", Hotkey = Hotkey.Parse("F13"), DisplayIds = new[] { @"\\?\DISPLAY#GSM5B7F#5&1&0&UID4352#{e6f07b5f}", "right" },
                 Settings = new ColorSettings(new ChannelSettings(1, 2, 33), new ChannelSettings(4, 5, 66), new ChannelSettings(7, 8, 99), 10, 11)
             });
             state.KeepApplied = true;
             state.OnMinimize = WindowAction.Exit;
             state.NextHotkey = Hotkey.Parse("F24");
-            state.Assignments["left"] = 1;
-            state.ActiveSlot = 1;
+            state.Current.Slots["left"] = 1;
+            state.Current.Slots[@"\\?\DISPLAY#GSM5B7F#5&1&0&UID4352#{e6f07b5f}"] = 10;
+            state.Current.ActiveSlot = 1;
+            state.Previous.ActiveSlot = 10;
             ProfileStore store = new ProfileStore(Path.Combine(folder, "settings.txt"));
             store.Save(state);
             store.Save(state);
             AppState loaded = store.Load();
             Assert.Equal(state.ToText(), loaded.ToText());
             Assert.Equal(WindowAction.Exit, loaded.OnMinimize);
+            Assert.Equal(2, loaded.Get(10).DisplayIds.Count);
+            Assert.Equal(2, loaded.Current.Slots.Count);
+            Assert.Equal(10, loaded.Previous.ActiveSlot);
         }
         finally { Directory.Delete(folder, true); }
     }

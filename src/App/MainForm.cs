@@ -25,7 +25,7 @@ namespace GammaNut.App
         private readonly FlatButton export = new FlatButton("Export...", false);
         private readonly TextBox name = new TextBox();
         private readonly HotkeyBox hotkey = new HotkeyBox("Hotkey");
-        private readonly ChoiceButton display = new ChoiceButton("Apply to");
+        private readonly MonitorButton monitors = new MonitorButton("Apply to");
         private readonly ChoiceButton channel = new ChoiceButton("Color channel");
         private readonly SliderRow brightness = new SliderRow("Brightness", 0, 100, 50, false, "%");
         private readonly SliderRow contrast = new SliderRow("Contrast", 0, 100, 50, false, "%");
@@ -132,17 +132,7 @@ namespace GammaNut.App
             if (!name.Focused || shownSlot != profile.Slot) name.Text = profile.Name;
             hotkey.Hotkey = profile.Hotkey;
 
-            display.ClearChoices();
-            display.AddChoice("All monitors", "");
-            bool connected = profile.DisplayId.Length == 0;
-            foreach (DisplayInfo info in controller.Displays)
-            {
-                display.AddChoice(info.FriendlyName + (info.IsPrimary ? " (main)" : ""), info.Id);
-                connected |= string.Equals(info.Id, profile.DisplayId, StringComparison.OrdinalIgnoreCase);
-            }
-            if (!connected) display.AddChoice("A monitor that is not connected", profile.DisplayId);
-            display.Select(profile.DisplayId);
-
+            monitors.Show(controller.Displays, profile);
             if (shownSlot != profile.Slot) channel.Select(AllChannels);
             ShowSliders(profile.Settings);
         }
@@ -198,8 +188,6 @@ namespace GammaNut.App
             if ((problems & ApplyProblems.NoDisplay) != 0) text = "That monitor is not connected.";
             else if (!controller.HasNvidiaDriver)
                 text = "No NVIDIA driver was found. Brightness, contrast and gamma work, but vibrance and hue do not.";
-            else if ((problems & ApplyProblems.Hdr) != 0)
-                text = "HDR is on. Windows may ignore brightness, contrast and gamma until you turn it off.";
             else if ((problems & ApplyProblems.CurveRefused) != 0)
                 text = WindowsSettings.FullRangeAllowed
                     ? "Windows refused this curve. If you just allowed strong curves, restart Windows."
@@ -210,8 +198,21 @@ namespace GammaNut.App
                 text = "The NVIDIA driver did not accept the vibrance or hue setting.";
             else if (controller.RefusedHotkeys.Count > 0)
                 text = "Another program already uses " + string.Join(", ", controller.RefusedHotkeys) + ".";
+            // Not a problem, just the one NVIDIA setting that blocks these controls in HDR.
+            bool hint = text.Length == 0 && ShowsOnHdr();
+            if (hint) text = "HDR is on. If nothing changes, turn off \"Override to reference mode\" in the NVIDIA Control Panel.";
+            status.ForeColor = hint ? Theme.Muted : Theme.Warning;
             status.Text = text;
             unlock.Visible = (problems & ApplyProblems.CurveRefused) != 0 && !WindowsSettings.FullRangeAllowed;
+        }
+
+        private bool ShowsOnHdr()
+        {
+            foreach (DisplayInfo info in controller.Displays)
+            {
+                if (info.IsHdr && Active != null && Active.Covers(info.Id)) return true;
+            }
+            return false;
         }
 
         private void BuildSidebar()
@@ -283,7 +284,7 @@ namespace GammaNut.App
 
             AddField("Name", nameFrame, pad, Theme.Px(62), column);
             AddField("Hotkey", hotkey, second, Theme.Px(62), column);
-            AddField("Apply to", display, pad, Theme.Px(128), column);
+            AddField("Apply to", monitors, pad, Theme.Px(128), column);
             AddField("Color channel", channel, second, Theme.Px(128), column);
             name.SetBounds(Theme.Px(8), (nameFrame.Height - name.PreferredHeight) / 2, column - Theme.Px(16), name.PreferredHeight);
 
@@ -300,7 +301,7 @@ namespace GammaNut.App
                 return null;
             };
 
-            display.Chosen += delegate { controller.MoveToDisplay((string)display.Choice); };
+            monitors.Changed += delegate { controller.MoveToDisplays(monitors.Chosen); };
             channel.AddChoice("All channels", AllChannels);
             channel.AddChoice("Red", RedChannel);
             channel.AddChoice("Green", GreenChannel);
@@ -329,7 +330,6 @@ namespace GammaNut.App
                 if (answer == DialogResult.Yes) controller.DeleteActiveProfile();
             };
 
-            status.ForeColor = Theme.Warning;
             status.UseMnemonic = false;
             status.TextAlign = ContentAlignment.MiddleLeft;
             unlock.SetBounds(area.Right - pad - Theme.Px(170), area.Height - Theme.Px(48), Theme.Px(170), Theme.Px(32));

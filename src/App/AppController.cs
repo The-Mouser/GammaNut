@@ -35,9 +35,11 @@ namespace GammaNut.App
         private readonly Timer settleTimer = new Timer { Interval = SettleDelayMs };
         private readonly Timer repairTimer = new Timer { Interval = RepairIntervalMs };
         private readonly List<string> refusedHotkeys = new List<string>();
+        private readonly PluginServer plugin;
         private MainForm window;
         private SwitchNotice notice;
         private bool applyPending;
+        private volatile bool away;
         private bool exiting;
 
         public AppController(int showMessage, bool startHidden)
@@ -52,9 +54,9 @@ namespace GammaNut.App
 
             applyTimer.Tick += delegate { ApplyEdit(); };
             saveTimer.Tick += delegate { SaveNow(); };
-            settleTimer.Tick += delegate { settleTimer.Stop(); driver.ForgetDisplays(); switcher.Reapply(); RefreshWindow(); };
-            repairTimer.Tick += delegate { switcher.RepairIfChanged(); };
-            switcher.Changed += delegate { SaveSoon(); BuildMenu(); RefreshWindow(); };
+            settleTimer.Tick += delegate { ApplyAfterSettling(); };
+            repairTimer.Tick += delegate { if (!away && !settleTimer.Enabled) switcher.RepairIfChanged(); };
+            switcher.Changed += delegate { BuildMenu(); RefreshWindow(); SaveSoon(); };
 
             DarkMenu.Apply(menu);
             tray.Icon = LoadIcon(SystemInformation.SmallIconSize);
@@ -70,6 +72,7 @@ namespace GammaNut.App
             repairTimer.Enabled = state.KeepApplied;
             RestoreLastProfile();
             BuildMenu();
+            plugin = new PluginServer(delegate { return PluginProtocol.Describe(state); }, RunPluginCommand);
             if (!startHidden || state.Configured.Count == 0) ShowWindow();
             if (store.DamagedCopy != null)
             {
@@ -114,6 +117,7 @@ namespace GammaNut.App
 
         public void Activate(int slot)
         {
+            driver.ForgetDisplays();
             Finish(switcher.Activate(slot));
         }
 
@@ -131,12 +135,36 @@ namespace GammaNut.App
 
         private void SwitchByHotkey(Func<ApplyProblems> change)
         {
+            away = false;
+            // Looks at the monitors afresh, since HDR or its white level may have changed since the last switch.
+            driver.ForgetDisplays();
             Finish(change());
+            plugin.Publish();
             if (!state.ShowNameOnSwitch) return;
             Profile active = state.Get(state.ActiveSlot);
             if (notice == null) notice = new SwitchNotice();
-            notice.Announce(Problems == ApplyProblems.NoDisplay ? "Monitor not connected"
-                : active == null ? "NVIDIA defaults" : active.Name);
+            notice.ShowOn(NoticeDisplay(active), Problems == ApplyProblems.NoDisplay ? "Monitor not connected"
+                : active == null ? "NVIDIA defaults" : active.Name, true);
+        }
+
+        /// <summary>The main monitor when the profile covers it, or else the first one it does cover.</summary>
+        private DisplayInfo NoticeDisplay(Profile active)
+        {
+            DisplayInfo best = null;
+            foreach (DisplayInfo display in driver.GetDisplays())
+            {
+                if (active != null && !active.Covers(display.Id)) continue;
+                if (best == null || display.IsPrimary) best = display;
+            }
+            return best;
+        }
+
+        private void RunPluginCommand(PluginCommand command, int slot)
+        {
+            if (command == PluginCommand.Back) SwitchByHotkey(switcher.SwitchBack);
+            else if (command == PluginCommand.Next) SwitchByHotkey(switcher.ActivateNext);
+            else if (slot == 0) SwitchByHotkey(switcher.ApplyDefaults);
+            else if (state.Get(slot) != null) SwitchByHotkey(delegate { return switcher.Activate(slot); });
         }
 
         // Editing. The active profile is always the one being edited, so every change shows at once.
@@ -191,9 +219,9 @@ namespace GammaNut.App
             BuildMenu();
         }
 
-        public void MoveToDisplay(string displayId)
+        public void MoveToDisplays(IList<string> displayIds)
         {
-            Finish(switcher.MoveToDisplay(state.ActiveSlot, displayId));
+            Finish(switcher.MoveToDisplays(state.ActiveSlot, displayIds));
         }
 
         // Hotkeys.
@@ -348,6 +376,7 @@ namespace GammaNut.App
                     if (window.WindowState == FormWindowState.Minimized) Leave(state.OnMinimize);
                 };
             }
+            driver.ForgetDisplays();
             window.ShowState();
             window.Show();
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
@@ -411,9 +440,8 @@ namespace GammaNut.App
                 switcher.Reapply();
                 return;
             }
-            state.ActiveSlot = 0;
-            state.PreviousSlot = 0;
-            state.Assignments.Clear();
+            state.Current = new Layout();
+            state.Previous = new Layout();
         }
 
         public void SaveSoon()
@@ -426,6 +454,8 @@ namespace GammaNut.App
         {
             saveTimer.Stop();
             store.Save(state);
+            // The plugin hears about edits at the same calm pace, not on every step of a drag.
+            plugin.Publish();
         }
 
         // Windows wipes the curve on these events. The delay lets the monitors settle first. The events may
@@ -438,12 +468,28 @@ namespace GammaNut.App
 
         private void OnPowerChanged(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Resume) Settle();
+            // The driver is left alone while the PC goes to sleep and until its monitors are back.
+            if (e.Mode == PowerModes.Suspend) away = true;
+            if (e.Mode != PowerModes.Resume) return;
+            away = false;
+            Settle();
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect) Settle();
+            if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect) away = true;
+            if (e.Reason != SessionSwitchReason.SessionUnlock && e.Reason != SessionSwitchReason.ConsoleConnect) return;
+            away = false;
+            Settle();
+        }
+
+        private void ApplyAfterSettling()
+        {
+            settleTimer.Stop();
+            if (away) return;
+            driver.ForgetDisplays();
+            switcher.Reapply();
+            RefreshWindow();
         }
 
         private void Settle()
@@ -467,6 +513,7 @@ namespace GammaNut.App
                 tray.Visible = false;
                 tray.Dispose();
                 hotkeys.Dispose();
+                plugin.Dispose();
                 applyTimer.Dispose();
                 saveTimer.Dispose();
                 settleTimer.Dispose();

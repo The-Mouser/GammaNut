@@ -18,12 +18,9 @@ namespace GammaNut.Core
     {
         private readonly Profile[] slots = new Profile[ProfileStore.SlotCount + 1];
 
-        /// <summary>Which slot each monitor is showing. A monitor that is absent has not been changed.</summary>
-        public readonly Dictionary<string, int> Assignments = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>The slot in use, or 0 for the driver defaults.</summary>
-        public int ActiveSlot;
-        public int PreviousSlot;
+        /// <summary>What is showing now, and what was showing before the last switch.</summary>
+        public Layout Current = new Layout();
+        public Layout Previous = new Layout();
 
         public bool ApplyAtStart = true;
         public bool KeepApplied;
@@ -37,6 +34,11 @@ namespace GammaNut.Core
         public Hotkey SwitchBackHotkey = Hotkey.Parse("Ctrl+Alt+Z");
         public Hotkey NextHotkey = Hotkey.None;
         public Hotkey DefaultsHotkey = Hotkey.Parse("Ctrl+Alt+Backspace");
+
+        public int ActiveSlot
+        {
+            get { return Current.ActiveSlot; }
+        }
 
         public Profile Get(int slot)
         {
@@ -85,12 +87,8 @@ namespace GammaNut.Core
         {
             if (Get(slot) == null) return;
             slots[slot] = null;
-            if (ActiveSlot == slot) ActiveSlot = 0;
-            if (PreviousSlot == slot) PreviousSlot = 0;
-            foreach (string id in new List<string>(Assignments.Keys))
-            {
-                if (Assignments[id] == slot) Assignments.Remove(id);
-            }
+            Current.Forget(slot);
+            Previous.Forget(slot);
         }
 
         /// <summary>Adds imported profiles to empty slots. Existing profiles are never touched.</summary>
@@ -144,24 +142,29 @@ namespace GammaNut.Core
             ColorText.Line(output, "SwitchBackHotkey", SwitchBackHotkey.ToString());
             ColorText.Line(output, "NextHotkey", NextHotkey.ToString());
             ColorText.Line(output, "DefaultsHotkey", DefaultsHotkey.ToString());
-            ColorText.Line(output, "ActiveSlot", Text(ActiveSlot));
-            ColorText.Line(output, "PreviousSlot", Text(PreviousSlot));
             foreach (Profile profile in Configured)
             {
                 output.Append("\r\n[Slot]\r\n");
                 ColorText.Line(output, "Number", Text(profile.Slot));
                 ColorText.Line(output, "Name", profile.Name);
                 ColorText.Line(output, "Hotkey", profile.Hotkey.ToString());
-                ColorText.Line(output, "Display", profile.DisplayId);
+                foreach (string id in profile.DisplayIds) ColorText.Line(output, "Display", id);
                 ColorText.Write(output, profile.Settings);
             }
-            foreach (KeyValuePair<string, int> pair in Assignments)
-            {
-                output.Append("\r\n[Applied]\r\n");
-                ColorText.Line(output, "Display", pair.Key);
-                ColorText.Line(output, "Slot", Text(pair.Value));
-            }
+            WriteLayout(output, "Current", Current);
+            WriteLayout(output, "Previous", Previous);
             return output.ToString();
+        }
+
+        /// <summary>One line per monitor, slot first, because a monitor's path may itself hold "=" or spaces.</summary>
+        private static void WriteLayout(StringBuilder output, string heading, Layout layout)
+        {
+            output.Append("\r\n[").Append(heading).Append("]\r\n");
+            ColorText.Line(output, "ActiveSlot", Text(layout.ActiveSlot));
+            foreach (KeyValuePair<string, int> pair in layout.Slots)
+            {
+                ColorText.Line(output, "Shows", Text(pair.Value) + " " + pair.Key);
+            }
         }
 
         /// <summary>
@@ -179,10 +182,9 @@ namespace GammaNut.Core
             }
             foreach (TextSection section in sections)
             {
-                if (section.Name == "Applied") state.ReadApplied(section);
+                if (section.Name == "Current") state.Current = state.ReadLayout(section);
+                else if (section.Name == "Previous") state.Previous = state.ReadLayout(section);
             }
-            if (state.Get(state.ActiveSlot) == null) state.ActiveSlot = 0;
-            if (state.Get(state.PreviousSlot) == null) state.PreviousSlot = 0;
             return state;
         }
 
@@ -201,8 +203,6 @@ namespace GammaNut.Core
                     case "SwitchBackHotkey": SwitchBackHotkey = Hotkey.Parse(entry.Value); break;
                     case "NextHotkey": NextHotkey = Hotkey.Parse(entry.Value); break;
                     case "DefaultsHotkey": DefaultsHotkey = Hotkey.Parse(entry.Value); break;
-                    case "ActiveSlot": ActiveSlot = SlotNumber(entry.Value); break;
-                    case "PreviousSlot": PreviousSlot = SlotNumber(entry.Value); break;
                 }
             }
         }
@@ -211,6 +211,7 @@ namespace GammaNut.Core
         {
             Profile profile = new Profile();
             ColorText color = new ColorText();
+            List<string> displays = new List<string>();
             foreach (TextEntry entry in section.Entries)
             {
                 switch (entry.Key)
@@ -218,7 +219,7 @@ namespace GammaNut.Core
                     case "Number": profile.Slot = SlotNumber(entry.Value); break;
                     case "Name": profile.Name = Profile.CleanName(entry.Value); break;
                     case "Hotkey": profile.Hotkey = Hotkey.Parse(entry.Value); break;
-                    case "Display": profile.DisplayId = entry.Value; break;
+                    case "Display": if (entry.Value.Length > 0) displays.Add(entry.Value); break;
                     default:
                         try { color.TryRead(entry); }
                         catch (ProfileFormatException) { }
@@ -228,19 +229,28 @@ namespace GammaNut.Core
             if (profile.Slot == 0 || Get(profile.Slot) != null) return;
             if (profile.Name.Length == 0) profile.Name = "Profile " + Text(profile.Slot);
             profile.Settings = color.ToSettings();
+            profile.DisplayIds = displays;
             Put(profile);
         }
 
-        private void ReadApplied(TextSection section)
+        private Layout ReadLayout(TextSection section)
         {
-            string display = "";
-            int slot = 0;
+            Layout layout = new Layout();
             foreach (TextEntry entry in section.Entries)
             {
-                if (entry.Key == "Display") display = entry.Value;
-                else if (entry.Key == "Slot") slot = SlotNumber(entry.Value);
+                if (entry.Key == "ActiveSlot")
+                {
+                    int active = SlotNumber(entry.Value);
+                    if (Get(active) != null) layout.ActiveSlot = active;
+                }
+                else if (entry.Key == "Shows")
+                {
+                    int space = entry.Value.IndexOf(' ');
+                    int slot = space < 0 ? 0 : SlotNumber(entry.Value.Substring(0, space));
+                    if (Get(slot) != null) layout.Slots[entry.Value.Substring(space + 1)] = slot;
+                }
             }
-            if (display.Length > 0 && Get(slot) != null) Assignments[display] = slot;
+            return layout;
         }
 
         private static WindowAction ReadAction(string text)

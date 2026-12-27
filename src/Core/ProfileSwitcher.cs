@@ -9,8 +9,15 @@ namespace GammaNut.Core
     /// </summary>
     public sealed class ProfileSwitcher
     {
+        /// <summary>
+        /// How many checks in a row may find a repair undone. Another program is then setting its own colors all
+        /// the time, and taking turns with it would only make the screen flicker and keep the driver busy.
+        /// </summary>
+        public const int MaxRepairsInARow = 5;
+
         private readonly IDisplayDriver driver;
         private readonly AppState state;
+        private int repairsInARow;
 
         public ProfileSwitcher(IDisplayDriver driver, AppState state)
         {
@@ -21,51 +28,66 @@ namespace GammaNut.Core
         /// <summary>Raised after the active profile changes.</summary>
         public event EventHandler Changed;
 
+        /// <summary>Shows a profile on the monitors it covers. Every other monitor stays as it is.</summary>
         public ApplyProblems Activate(int slot)
         {
             Profile profile = state.Get(slot);
             if (profile == null) return ApplyProblems.None;
 
-            List<DisplayInfo> targets = Targets(profile.DisplayId);
-            if (targets.Count == 0) return ApplyProblems.NoDisplay;
-
+            Layout next = state.Current.Clone();
+            next.ActiveSlot = slot;
             ApplyProblems problems = ApplyProblems.None;
-            foreach (DisplayInfo display in targets)
+            bool found = false;
+            foreach (DisplayInfo display in driver.GetDisplays())
             {
+                if (!profile.Covers(display.Id)) continue;
+                found = true;
+                next.Slots[display.Id] = slot;
                 problems |= driver.Apply(display, profile.Settings);
-                state.Assignments[display.Id] = slot;
             }
-            SetActive(slot);
+            if (!found) return ApplyProblems.NoDisplay;
+            MoveTo(next);
             return problems;
         }
 
         /// <summary>
-        /// Points a profile at another monitor (or all of them) and shows it there at once. Monitors that
-        /// the profile no longer covers go back to the driver defaults.
+        /// Points a profile at other monitors and shows it there at once. Monitors that it no longer covers go
+        /// back to the driver defaults.
         /// </summary>
-        public ApplyProblems MoveToDisplay(int slot, string displayId)
+        public ApplyProblems MoveToDisplays(int slot, IList<string> displayIds)
         {
             Profile profile = state.Get(slot);
             if (profile == null) return ApplyProblems.None;
-            profile.DisplayId = displayId;
+            profile.DisplayIds = displayIds;
             foreach (DisplayInfo display in driver.GetDisplays())
             {
-                int shown;
-                bool covered = displayId.Length == 0 || SameId(display.Id, displayId);
-                if (covered || !state.Assignments.TryGetValue(display.Id, out shown) || shown != slot) continue;
+                if (profile.Covers(display.Id)) continue;
+                if (Shows(state.Previous, display, slot)) state.Previous.Slots.Remove(display.Id);
+                if (!Shows(state.Current, display, slot)) continue;
                 driver.Apply(display, ColorSettings.Default);
-                state.Assignments.Remove(display.Id);
+                state.Current.Slots.Remove(display.Id);
             }
             return Activate(slot);
         }
 
         /// <summary>
-        /// Returns to whatever was showing before the last switch. With only one profile in use, that is the
-        /// driver defaults, so the same key turns the profile off and on.
+        /// Undoes the last switch on every monitor it touched. With only one profile in use, that is the driver
+        /// defaults, so the same key turns the profile off and on.
         /// </summary>
         public ApplyProblems SwitchBack()
         {
-            return state.Get(state.PreviousSlot) != null ? Activate(state.PreviousSlot) : ApplyDefaults();
+            Layout target = state.Previous.Clone();
+            ApplyProblems problems = ApplyProblems.None;
+            foreach (DisplayInfo display in driver.GetDisplays())
+            {
+                int before, after;
+                bool changedNow = state.Current.Slots.TryGetValue(display.Id, out before);
+                bool changedThen = target.Slots.TryGetValue(display.Id, out after);
+                if (!changedNow && !changedThen) continue;
+                problems |= driver.Apply(display, changedThen ? state.Get(after).Settings : ColorSettings.Default);
+            }
+            MoveTo(target);
+            return problems;
         }
 
         public ApplyProblems ActivateNext()
@@ -85,20 +107,23 @@ namespace GammaNut.Core
             ApplyProblems problems = ApplyProblems.None;
             foreach (DisplayInfo display in driver.GetDisplays())
             {
-                if (state.Assignments.Count == 0 || state.Assignments.ContainsKey(display.Id))
+                if (state.Current.Slots.Count == 0 || state.Current.Slots.ContainsKey(display.Id))
                 {
                     problems |= driver.Apply(display, ColorSettings.Default);
                 }
             }
-            state.Assignments.Clear();
-            SetActive(0);
+            MoveTo(new Layout());
             return problems;
         }
 
+        /// <summary>Deletes a profile. Monitors that were showing it go back to the driver defaults.</summary>
         public void Delete(int slot)
         {
             if (state.Get(slot) == null) return;
-            if (state.ActiveSlot == slot) ApplyDefaults();
+            foreach (DisplayInfo display in driver.GetDisplays())
+            {
+                if (Shows(state.Current, display, slot)) driver.Apply(display, ColorSettings.Default);
+            }
             state.Clear(slot);
             OnChanged();
         }
@@ -109,9 +134,13 @@ namespace GammaNut.Core
             foreach (KeyValuePair<DisplayInfo, ColorSettings> pair in Expected()) driver.Apply(pair.Key, pair.Value);
         }
 
-        /// <summary>Repairs only the monitors that another program has changed. Returns how many there were.</summary>
+        /// <summary>
+        /// Repairs only the monitors that another program has changed. Returns how many there were. It gives way
+        /// to a program that keeps changing them back, until the next switch.
+        /// </summary>
         public int RepairIfChanged()
         {
+            if (repairsInARow >= MaxRepairsInARow) return 0;
             int repaired = 0;
             foreach (KeyValuePair<DisplayInfo, ColorSettings> pair in Expected())
             {
@@ -119,51 +148,42 @@ namespace GammaNut.Core
                 driver.Apply(pair.Key, pair.Value);
                 repaired++;
             }
+            repairsInARow = repaired == 0 ? 0 : repairsInARow + 1;
             return repaired;
         }
 
         private List<KeyValuePair<DisplayInfo, ColorSettings>> Expected()
         {
             List<KeyValuePair<DisplayInfo, ColorSettings>> expected = new List<KeyValuePair<DisplayInfo, ColorSettings>>();
+            Profile active = state.Get(state.ActiveSlot);
             foreach (DisplayInfo display in driver.GetDisplays())
             {
                 int slot;
-                if (!state.Assignments.TryGetValue(display.Id, out slot))
+                if (!state.Current.Slots.TryGetValue(display.Id, out slot))
                 {
-                    // A monitor plugged in later joins the active profile when that profile covers all monitors.
-                    slot = state.ActiveSlot;
-                    if (state.Get(slot) == null || state.Get(slot).DisplayId.Length > 0) continue;
-                    state.Assignments[display.Id] = slot;
+                    // A monitor plugged in later joins the active profile when that profile covers it.
+                    if (active == null || !active.Covers(display.Id)) continue;
+                    slot = active.Slot;
+                    state.Current.Slots[display.Id] = slot;
                 }
-                Profile profile = state.Get(slot);
-                if (profile != null) expected.Add(new KeyValuePair<DisplayInfo, ColorSettings>(display, profile.Settings));
+                expected.Add(new KeyValuePair<DisplayInfo, ColorSettings>(display, state.Get(slot).Settings));
             }
             return expected;
         }
 
-        private List<DisplayInfo> Targets(string displayId)
+        private static bool Shows(Layout layout, DisplayInfo display, int slot)
         {
-            List<DisplayInfo> targets = new List<DisplayInfo>();
-            foreach (DisplayInfo display in driver.GetDisplays())
-            {
-                if (string.IsNullOrEmpty(displayId) || SameId(display.Id, displayId)) targets.Add(display);
-            }
-            return targets;
+            int shown;
+            return layout.Slots.TryGetValue(display.Id, out shown) && shown == slot;
         }
 
-        private void SetActive(int slot)
+        private void MoveTo(Layout next)
         {
-            if (state.ActiveSlot != slot)
-            {
-                state.PreviousSlot = state.ActiveSlot;
-                state.ActiveSlot = slot;
-            }
+            // Re-applying the active profile, as every slider move does, is not a switch to go back from.
+            if (next.ActiveSlot != state.ActiveSlot) state.Previous = state.Current;
+            state.Current = next;
+            repairsInARow = 0;
             OnChanged();
-        }
-
-        private static bool SameId(string a, string b)
-        {
-            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }
 
         private void OnChanged()
