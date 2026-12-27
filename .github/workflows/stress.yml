@@ -1,0 +1,28 @@
+name: Stress
+
+# Runs the real app on a throwaway Windows machine and prints leaked handles, endless driver calls and
+# repeating error boxes. The machine has no NVIDIA card, so it cannot test the NVIDIA driver itself.
+on:
+  push:
+    paths: [stress/**, .github/workflows/stress.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: >
+          %WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe /platform:x64 /optimize+
+          /main:GammaNut.App.StressRun /out:StressRun.exe /win32manifest:assets\app.manifest
+          /resource:assets\GammaNut.ico,GammaNut.ico /reference:System.dll /reference:System.Drawing.dll
+          /reference:System.Windows.Forms.dll /recurse:src\*.cs /recurse:stress\*.cs
+      - name: Run
+        shell: cmd
+        run: StressRun.exe
