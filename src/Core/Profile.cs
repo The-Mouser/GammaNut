@@ -17,6 +17,12 @@ namespace GammaNut.Core
         /// <summary>The monitors this profile changes. Empty means every monitor.</summary>
         public IList<string> DisplayIds = new string[0];
 
+        /// <summary>The picture on this profile's stream deck key: a name from <see cref="KeyIcons"/>.</summary>
+        public string KeyIcon = KeyIcons.Curve;
+
+        /// <summary>The text on that key. Null follows the profile's name, and "" shows no text.</summary>
+        public string KeyText;
+
         /// <summary>The applied settings: the ones that are saved, exported and used after a restart.</summary>
         public ColorSettings Settings = ColorSettings.Default;
 

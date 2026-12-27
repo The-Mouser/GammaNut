@@ -51,9 +51,17 @@ With an Elgato Stream Deck and its app, version 7.1 or later, double-click
 | Switch back | Returns to the previous profile |
 | Next profile | Steps through your profiles |
 
-A Profile key shows the profile's name and curve, and gets a green frame while the profile is active. GammaNut has to
-be running. The plugin talks to it over a connection that only your own Windows account can open and that does not
-accept the network. It can only switch profiles.
+A Profile key gets a green frame while its profile is active. Choose its icon and text in GammaNut with
+**Stream Deck key...**. There are 16 icons, or use your own PNG or JPEG picture. An icon or title that you set in the
+Stream Deck app comes first.
+
+![Stream Deck key window](docs/stream-deck-key.png)
+
+GammaNut has to be running. The plugin talks to it over a connection that only your own Windows account can open and
+that does not accept the network. It can only switch profiles.
+
+GammaNut redraws your picture at key size and keeps only that copy, so nothing else in the file is used. Pictures and
+key texts are never part of an export.
 
 ## Share profiles
 
@@ -76,8 +84,9 @@ checks each number against its slider's range. One unexpected line, and the whol
 - **Streaming:** these settings act on the signal to your monitor, after capture, so viewers normally see the
   original colors.
 - **Calibration:** a profile replaces a monitor calibration curve while it is active.
-- **After a crash:** if Windows or GammaNut stops suddenly just after a profile was switched on, that profile stays off
-  at the next start. When GammaNut starts with Windows, it waits ten seconds before it touches the graphics driver.
+- **After a crash:** if Windows or GammaNut stops suddenly within half a minute after new colors went on screen, no
+  profile is switched on at the next start. When GammaNut starts with Windows, it waits ten seconds before it touches
+  the graphics driver.
 - **Sleep, lock and monitor changes:** GammaNut leaves the driver alone until the monitors are ready again. A switch
   you make in the meantime follows right after.
 - **Other color tools:** GammaNut can put your colors back when a game resets them. If another program keeps changing

@@ -4,7 +4,10 @@ import os from "node:os";
 import { parseState, type State } from "./protocol.js";
 
 const RETRY_MS = 2000;
-const MAX_LINE = 16 * 1024;
+// Eleven keys at 144 by 144 pixels fit easily, even when every one is a detailed picture.
+const MAX_LINE = 4 * 1024 * 1024;
+// Elgato asks plugins not to update a key more than ten times a second.
+const UPDATE_GAP_MS = 100;
 
 /** The connection to the GammaNut app on this PC. It keeps trying, so the two can start in any order. */
 class GammaNut extends EventEmitter<{ change: [] }> {
@@ -12,6 +15,8 @@ class GammaNut extends EventEmitter<{ change: [] }> {
 	state: State | undefined;
 
 	#socket: net.Socket | undefined;
+	#gap: NodeJS.Timeout | undefined;
+	#waiting = false;
 
 	connect(path = `\\\\.\\pipe\\GammaNut-${os.userInfo().username.toLowerCase()}`): void {
 		const socket = net.connect(path);
@@ -42,6 +47,17 @@ class GammaNut extends EventEmitter<{ change: [] }> {
 
 	#update(state: State | undefined): void {
 		this.state = state;
+		if (this.#gap) this.#waiting = true;
+		else this.#announce();
+	}
+
+	/** Announces a change now, and the latest of any that follow closely once the gap is over. */
+	#announce(): void {
+		this.#waiting = false;
+		this.#gap = setTimeout(() => {
+			this.#gap = undefined;
+			if (this.#waiting) this.#announce();
+		}, UPDATE_GAP_MS);
 		this.emit("change");
 	}
 }

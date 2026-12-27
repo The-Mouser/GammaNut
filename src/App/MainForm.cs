@@ -273,6 +273,9 @@ namespace GammaNut.App
 
             Label title = NewLabel("Color settings", Theme.Text, Theme.Title);
             title.SetBounds(pad, Theme.Px(18), Theme.Px(260), Theme.Px(32));
+            FlatButton key = new FlatButton("Stream Deck key...", false);
+            key.SetBounds(pad + width - Theme.Px(150), Theme.Px(18), Theme.Px(150), Theme.Px(32));
+            key.Click += delegate { controller.EditKey(this); };
 
             Panel nameFrame = new Panel { BackColor = Theme.Field };
             name.BorderStyle = BorderStyle.None;
@@ -360,7 +363,7 @@ namespace GammaNut.App
             status.SetBounds(area.X + pad, area.Height - Theme.Px(52), width - Theme.Px(180), Theme.Px(40));
             unlock.Click += delegate { Unlock(); };
 
-            editor.Controls.AddRange(new Control[] { title, apply, cancel, restore, delete });
+            editor.Controls.AddRange(new Control[] { title, key, apply, cancel, restore, delete });
             Controls.Add(editor);
             Controls.Add(status);
             Controls.Add(unlock);

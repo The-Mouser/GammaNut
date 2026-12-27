@@ -38,6 +38,7 @@ namespace GammaNut.App
         private readonly StartGuard guard = new StartGuard(Path.Combine(Program.DataFolder, "starting.txt"));
         private readonly UpdateGate gate;
         private readonly List<string> refusedHotkeys = new List<string>();
+        private readonly KeyPictures pictures = new KeyPictures(Path.Combine(Program.DataFolder, "pictures"));
         private readonly PluginServer plugin;
         private MainForm window;
         private SwitchNotice notice;
@@ -45,7 +46,6 @@ namespace GammaNut.App
         private bool notConnected;
         private bool switched = true;
         private bool announce;
-        private bool guarded;
         private bool exiting;
 
         public AppController(int showMessage, bool startHidden)
@@ -61,7 +61,7 @@ namespace GammaNut.App
             gate = new UpdateGate(BringUpToDate, ApplyAfterSettling);
             saveTimer.Tick += delegate { SaveNow(); };
             repairTimer.Tick += delegate { if (gate.IsOpen && switcher.RepairIfChanged() > 0) gate.Request(); };
-            guardTimer.Tick += delegate { guardTimer.Stop(); guard.End(); };
+            guardTimer.Tick += delegate { guardTimer.Stop(); guard.Survived(); };
 
             DarkMenu.Apply(menu);
             tray.Icon = LoadIcon(SystemInformation.SmallIconSize);
@@ -79,8 +79,10 @@ namespace GammaNut.App
             {
                 state.Current = new Layout();
                 state.Previous = new Layout();
+                // Saved as well, or the start after this one would bring the profile back.
+                SaveSoon();
             }
-            plugin = new PluginServer(delegate { return PluginProtocol.Describe(state); }, RunPluginCommand);
+            plugin = new PluginServer(DescribeForPlugin, RunPluginCommand);
             RegisterHotkeys();
             if (startHidden) gate.Settle(SignInDelayMs);
             else ApplyAfterSettling();
@@ -179,10 +181,9 @@ namespace GammaNut.App
             {
                 // Looks at the monitors afresh, since HDR or its white level may have changed since the last switch.
                 if (switched) driver.ForgetDisplays();
-                if (!guarded)
+                if (guard.Watch(state.OnScreen))
                 {
-                    guarded = true;
-                    guard.Begin();
+                    guardTimer.Stop();
                     guardTimer.Start();
                 }
                 lastProblems = switcher.Flush();
@@ -228,6 +229,14 @@ namespace GammaNut.App
             return best;
         }
 
+        private string DescribeForPlugin()
+        {
+            return PluginProtocol.Describe(state, delegate(Profile profile)
+            {
+                return pictures.DrawKey(profile, state.ActiveSlot == (profile == null ? 0 : profile.Slot));
+            });
+        }
+
         private void RunPluginCommand(PluginCommand command, int slot)
         {
             if (command == PluginCommand.Back) SwitchByHotkey(switcher.SwitchBack);
@@ -253,8 +262,41 @@ namespace GammaNut.App
         public void DeleteActiveProfile()
         {
             gate.UserIsHere();
+            string icon = state.Get(state.ActiveSlot).KeyIcon;
             Switch(delegate { switcher.Delete(state.ActiveSlot); return true; });
+            DeleteUnusedPicture(icon);
             RegisterHotkeys();
+        }
+
+        public void EditKey(IWin32Window owner)
+        {
+            Profile profile = state.Get(state.ActiveSlot);
+            using (KeyForm form = new KeyForm(profile, pictures.Get(profile.KeyIcon)))
+            {
+                if (form.ShowDialog(owner) != DialogResult.OK) return;
+                string old = profile.KeyIcon;
+                try
+                {
+                    if (form.IsNewPicture) profile.KeyIcon = pictures.Store(form.Picture);
+                    else if (form.Picture == null) profile.KeyIcon = form.ChosenIcon;
+                }
+                catch (IOException problem)
+                {
+                    Tell("The picture was not saved. " + problem.Message);
+                }
+                catch (UnauthorizedAccessException problem)
+                {
+                    Tell("The picture was not saved. " + problem.Message);
+                }
+                profile.KeyText = form.ChosenText;
+                DeleteUnusedPicture(old);
+            }
+            SaveNow();
+        }
+
+        private void DeleteUnusedPicture(string icon)
+        {
+            if (!state.Configured.Exists(delegate(Profile p) { return p.KeyIcon == icon; })) pictures.Delete(icon);
         }
 
         public void Preview(ColorSettings settings)
@@ -433,6 +475,11 @@ namespace GammaNut.App
             RefreshWindow();
         }
 
+        public void ShowAbout(IWin32Window owner)
+        {
+            using (AboutForm about = new AboutForm()) about.ShowDialog(owner);
+        }
+
         public string DescribeSystem()
         {
             return "GammaNut " + Application.ProductVersion + Environment.NewLine
@@ -517,6 +564,7 @@ namespace GammaNut.App
             AddMenuItem("NVIDIA defaults", state.DefaultsHotkey, state.ActiveSlot == 0, delegate { ApplyDefaults(); });
             menu.Items.Add(new ToolStripSeparator());
             AddMenuItem("Open GammaNut", Hotkey.None, false, delegate { ShowWindow(); });
+            AddMenuItem("About GammaNut", Hotkey.None, false, delegate { ShowAbout(null); });
             AddMenuItem("Exit", Hotkey.None, false, delegate { if (AskAboutPreviews()) Exit(); });
 
             Profile active = state.Get(state.ActiveSlot);
@@ -610,6 +658,7 @@ namespace GammaNut.App
                 tray.Dispose();
                 hotkeys.Dispose();
                 plugin.Dispose();
+                pictures.Dispose();
                 gate.Dispose();
                 saveTimer.Dispose();
                 repairTimer.Dispose();

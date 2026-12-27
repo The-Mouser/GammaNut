@@ -59,6 +59,17 @@ namespace GammaNut.Core
             }
         }
 
+        /// <summary>The colors that the monitors show, or are about to.</summary>
+        public List<ColorSettings> OnScreen
+        {
+            get
+            {
+                List<ColorSettings> colors = new List<ColorSettings>();
+                foreach (int slot in Current.Slots.Values) colors.Add(slots[slot].Shown);
+                return colors;
+            }
+        }
+
         public int FreeSlots
         {
             get { return ProfileStore.SlotCount - Configured.Count; }
@@ -149,6 +160,8 @@ namespace GammaNut.Core
                 ColorText.Line(output, "Name", profile.Name);
                 ColorText.Line(output, "Hotkey", profile.Hotkey.ToString());
                 foreach (string id in profile.DisplayIds) ColorText.Line(output, "Display", id);
+                ColorText.Line(output, "KeyIcon", profile.KeyIcon);
+                if (profile.KeyText != null) ColorText.Line(output, "KeyText", profile.KeyText);
                 ColorText.Write(output, profile.Settings);
             }
             WriteLayout(output, "Current", Current);
@@ -219,6 +232,8 @@ namespace GammaNut.Core
                     case "Number": profile.Slot = SlotNumber(entry.Value); break;
                     case "Name": profile.Name = Profile.CleanName(entry.Value); break;
                     case "Hotkey": profile.Hotkey = Hotkey.Parse(entry.Value); break;
+                    case "KeyIcon": profile.KeyIcon = KeyIcons.Clean(entry.Value); break;
+                    case "KeyText": profile.KeyText = Profile.CleanName(entry.Value); break;
                     case "Display": if (entry.Value.Length > 0) displays.Add(entry.Value); break;
                     default:
                         try { color.TryRead(entry); }

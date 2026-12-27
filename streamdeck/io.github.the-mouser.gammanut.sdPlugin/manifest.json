@@ -1,9 +1,9 @@
 {
 	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
 	"Name": "GammaNut",
-	"Version": "0.3.0.0",
+	"Version": "0.4.0.0",
 	"Author": "GammaNut contributors",
-	"Description": "Switch your GammaNut color profiles. Each key shows its profile's name and curve, and lights up while the profile is active.",
+	"Description": "Switch your GammaNut color profiles. Each key shows the icon and text that you chose in GammaNut, and lights up while its profile is active.",
 	"URL": "https://github.com/The-Mouser/GammaNut",
 	"UUID": "io.github.the-mouser.gammanut",
 	"Icon": "imgs/plugin",
