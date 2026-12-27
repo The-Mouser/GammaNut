@@ -9,8 +9,15 @@ namespace GammaNut.Core
     /// </summary>
     public sealed class ProfileSwitcher
     {
+        /// <summary>
+        /// How many checks in a row may find a repair undone. Another program is then setting its own colors all
+        /// the time, and taking turns with it would only make the screen flicker and keep the driver busy.
+        /// </summary>
+        public const int MaxRepairsInARow = 5;
+
         private readonly IDisplayDriver driver;
         private readonly AppState state;
+        private int repairsInARow;
 
         public ProfileSwitcher(IDisplayDriver driver, AppState state)
         {
@@ -127,9 +134,13 @@ namespace GammaNut.Core
             foreach (KeyValuePair<DisplayInfo, ColorSettings> pair in Expected()) driver.Apply(pair.Key, pair.Value);
         }
 
-        /// <summary>Repairs only the monitors that another program has changed. Returns how many there were.</summary>
+        /// <summary>
+        /// Repairs only the monitors that another program has changed. Returns how many there were. It gives way
+        /// to a program that keeps changing them back, until the next switch.
+        /// </summary>
         public int RepairIfChanged()
         {
+            if (repairsInARow >= MaxRepairsInARow) return 0;
             int repaired = 0;
             foreach (KeyValuePair<DisplayInfo, ColorSettings> pair in Expected())
             {
@@ -137,6 +148,7 @@ namespace GammaNut.Core
                 driver.Apply(pair.Key, pair.Value);
                 repaired++;
             }
+            repairsInARow = repaired == 0 ? 0 : repairsInARow + 1;
             return repaired;
         }
 
@@ -170,6 +182,7 @@ namespace GammaNut.Core
             // Re-applying the active profile, as every slider move does, is not a switch to go back from.
             if (next.ActiveSlot != state.ActiveSlot) state.Previous = state.Current;
             state.Current = next;
+            repairsInARow = 0;
             OnChanged();
         }
 

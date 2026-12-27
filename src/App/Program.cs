@@ -42,8 +42,13 @@ namespace GammaNut.App
             }
         }
 
+        private static bool reporting;
+
         private static void Report(Exception problem)
         {
+            // A timer can fail again while the message is open. One message is enough.
+            if (reporting) return;
+            reporting = true;
             string log = Path.Combine(DataFolder, "errors.txt");
             try
             {
@@ -54,6 +59,7 @@ namespace GammaNut.App
             catch (UnauthorizedAccessException) { }
             MessageBox.Show("Something went wrong: " + problem.Message + "\n\nDetails are in " + log,
                 "GammaNut", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            reporting = false;
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]

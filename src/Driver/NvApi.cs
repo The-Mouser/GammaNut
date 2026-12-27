@@ -108,7 +108,8 @@ namespace GammaNut.Driver
             if (getDvcEx != null && setDvcEx != null)
             {
                 DvcInfoEx info = new DvcInfoEx { Version = StructVersion(typeof(DvcInfoEx)) };
-                if (getDvcEx(display, 0, ref info) == Ok && info.Max > info.Min)
+                if (getDvcEx(display, 0, ref info) == Ok && info.Max > info.Min
+                    && info.Default >= info.Min && info.Default <= info.Max)
                 {
                     level = new VibranceLevel(info.Current, info.Min, info.Max, info.Default, true);
                     return true;

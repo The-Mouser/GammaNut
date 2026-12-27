@@ -201,6 +201,25 @@ public class StateAndSwitchingTests
     }
 
     [Fact]
+    public void RepairGivesWayToAProgramThatKeepsChangingTheColors()
+    {
+        Add(1, 60);
+        switcher.Activate(1);
+        for (int i = 0; i < ProfileSwitcher.MaxRepairsInARow; i++)
+        {
+            driver.Screen["right"] = ColorSettings.Default;
+            Assert.Equal(1, switcher.RepairIfChanged());
+        }
+        driver.Screen["right"] = ColorSettings.Default;
+        Assert.Equal(0, switcher.RepairIfChanged());
+        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+
+        switcher.Activate(1);
+        driver.Screen["right"] = ColorSettings.Default;
+        Assert.Equal(1, switcher.RepairIfChanged());
+    }
+
+    [Fact]
     public void DeletingTheActiveProfileReturnsToDefaults()
     {
         Add(1, 90);

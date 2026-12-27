@@ -1,0 +1,26 @@
+{
+  "name": "gammanut-streamdeck",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && rollup -c",
+    "test": "node --test",
+    "validate": "streamdeck validate io.github.the-mouser.gammanut.sdPlugin",
+    "pack": "streamdeck pack io.github.the-mouser.gammanut.sdPlugin --force"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "^3.0.9"
+  },
+  "devDependencies": {
+    "@elgato/cli": "^1.10.8",
+    "@rollup/plugin-commonjs": "^29.0.2",
+    "@rollup/plugin-node-resolve": "^15.2.2",
+    "@rollup/plugin-typescript": "^12.1.0",
+    "@tsconfig/node24": "^24.0.6",
+    "@types/node": "~24.1.0",
+    "rollup": "^4.0.2",
+    "tslib": "^2.6.2",
+    "typescript": "^5.2.2"
+  }
+}

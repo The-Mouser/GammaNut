@@ -24,10 +24,34 @@ GammaNut is one small file for Windows 10 and 11. There is no installer.
 You can change all of them. Any key works with Ctrl, Alt or Win. Keys that type nothing, such as F1 to F24 and the
 number pad, also work on their own.
 
-**Stream deck:** add a Hotkey action for the same keys. F13 to F24 are a good choice because no keyboard shortcut
+**Any stream deck:** add a Hotkey action for the same keys. F13 to F24 are a good choice because no keyboard shortcut
 uses them. Pick them from the arrow beside the hotkey box, or click the box and press the stream deck button.
 
 **Options** has the switch to start GammaNut when you sign in, and what the minimize and close buttons do.
+
+## Several monitors
+
+Each profile has an **Apply to** list. Pick one monitor, several, or all of them. Switching to a profile changes only
+its own monitors, so the game screen can change while chat and OBS stay as they are. While the list is open, every
+monitor shows its name.
+
+GammaNut remembers a monitor by its connection. Unplug it and the profile waits. Plug it back into the same port and
+it gets its colors back.
+
+## Stream Deck plugin (optional)
+
+With an Elgato Stream Deck and its app, version 7.1 or later, double-click
+`io.github.the-mouser.gammanut.streamDeckPlugin` to install the plugin. It adds three actions:
+
+| Action | What the key does |
+| --- | --- |
+| Profile | Switches to the profile you pick. Press it again to switch back. |
+| Switch back | Returns to the previous profile |
+| Next profile | Steps through your profiles |
+
+A Profile key shows the profile's name and curve, and gets a green frame while the profile is active. GammaNut has to
+be running. The plugin talks to it over a connection that only your own Windows account can open and that does not
+accept the network. It can only switch profiles.
 
 ## Share profiles
 
@@ -42,11 +66,16 @@ checks each number against its slider's range. One unexpected line, and the whol
 
 - **The NVIDIA Control Panel sliders do not move.** Brightness, contrast and gamma go straight to the graphics
   card. If you changed them in the NVIDIA Control Panel or NVIDIA App before, set those to their defaults first.
-- **HDR:** Windows may ignore brightness, contrast and gamma while HDR is on.
+- **Nothing changes on screen:** turn off **Override to reference mode** in the NVIDIA Control Panel, under **Adjust
+  desktop color settings**. It makes the driver ignore color changes from every app.
+- **HDR:** brightness, contrast and gamma also work while HDR is on. GammaNut adjusts everything up to the "SDR content
+  brightness" set in Windows and leaves brighter highlights alone. Vibrance and hue are up to the NVIDIA driver.
 - **Laptops:** vibrance and hue work only on a screen that the NVIDIA card drives.
 - **Streaming:** these settings act on the signal to your monitor, after capture, so viewers normally see the
   original colors.
 - **Calibration:** a profile replaces a monitor calibration curve while it is active.
+- **Other color tools:** GammaNut can put your colors back when a game resets them. If another program keeps changing
+  them, GammaNut gives way until your next switch.
 - **Game rules:** GammaNut does not touch games. It changes the monitor output, as the NVIDIA Control Panel does.
   Some games restrict visual tools, so check the rules where you play.
 
@@ -58,11 +87,14 @@ To remove GammaNut, turn off its sign-in switch, choose **Exit** in the tray men
 Double-click `build.cmd`. It uses the C# compiler that comes with Windows. With the .NET SDK you can also run
 `dotnet build GammaNut.csproj -c Release` and `dotnet test tests/GammaNut.Tests.csproj`.
 
+The Stream Deck plugin needs Node.js 24. In `streamdeck`, run `npm ci`, `npm run build` and `npm run pack`.
+
 | Folder | Contents |
 | --- | --- |
 | `src/Core` | Profiles, switching, file formats and the curve. No Windows or NVIDIA code. |
 | `src/Driver` | NVAPI for vibrance and hue, and the Windows call for the curve |
-| `src/App` | Window, tray icon and hotkeys |
+| `src/App` | Window, tray icon, hotkeys and the connection for the Stream Deck plugin |
+| `streamdeck` | The Stream Deck plugin, in TypeScript with Elgato's SDK |
 | `tests` | Tests for `src/Core`, including a damaged-file test for imports |
 
 ## License

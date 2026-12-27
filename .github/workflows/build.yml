@@ -24,3 +24,22 @@ jobs:
             GammaNut.exe
             README.md
             LICENSE
+
+  plugin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: streamdeck
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stream Deck plugin
+          path: streamdeck/*.streamDeckPlugin

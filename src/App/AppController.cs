@@ -39,6 +39,7 @@ namespace GammaNut.App
         private MainForm window;
         private SwitchNotice notice;
         private bool applyPending;
+        private volatile bool away;
         private bool exiting;
 
         public AppController(int showMessage, bool startHidden)
@@ -53,8 +54,8 @@ namespace GammaNut.App
 
             applyTimer.Tick += delegate { ApplyEdit(); };
             saveTimer.Tick += delegate { SaveNow(); };
-            settleTimer.Tick += delegate { settleTimer.Stop(); driver.ForgetDisplays(); switcher.Reapply(); RefreshWindow(); };
-            repairTimer.Tick += delegate { switcher.RepairIfChanged(); };
+            settleTimer.Tick += delegate { ApplyAfterSettling(); };
+            repairTimer.Tick += delegate { if (!away && !settleTimer.Enabled) switcher.RepairIfChanged(); };
             switcher.Changed += delegate { BuildMenu(); RefreshWindow(); SaveSoon(); };
 
             DarkMenu.Apply(menu);
@@ -134,6 +135,7 @@ namespace GammaNut.App
 
         private void SwitchByHotkey(Func<ApplyProblems> change)
         {
+            away = false;
             // Looks at the monitors afresh, since HDR or its white level may have changed since the last switch.
             driver.ForgetDisplays();
             Finish(change());
@@ -466,12 +468,28 @@ namespace GammaNut.App
 
         private void OnPowerChanged(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Resume) Settle();
+            // The driver is left alone while the PC goes to sleep and until its monitors are back.
+            if (e.Mode == PowerModes.Suspend) away = true;
+            if (e.Mode != PowerModes.Resume) return;
+            away = false;
+            Settle();
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect) Settle();
+            if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect) away = true;
+            if (e.Reason != SessionSwitchReason.SessionUnlock && e.Reason != SessionSwitchReason.ConsoleConnect) return;
+            away = false;
+            Settle();
+        }
+
+        private void ApplyAfterSettling()
+        {
+            settleTimer.Stop();
+            if (away) return;
+            driver.ForgetDisplays();
+            switcher.Reapply();
+            RefreshWindow();
         }
 
         private void Settle()
