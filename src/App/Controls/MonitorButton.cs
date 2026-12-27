@@ -14,6 +14,7 @@ namespace GammaNut.App.Controls
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly List<SwitchNotice> labels = new List<SwitchNotice>();
         private IList<DisplayInfo> displays = new DisplayInfo[0];
+        private IList<DisplayInfo> others = new DisplayInfo[0];
         private List<string> chosen = new List<string>();
 
         public MonitorButton(string accessibleName) : base("", false)
@@ -37,13 +38,15 @@ namespace GammaNut.App.Controls
             get { return chosen.ToArray(); }
         }
 
-        public void Show(IList<DisplayInfo> connected, Profile profile)
+        /// <param name="unavailable">Monitors that are not on the NVIDIA card. The list shows them, but greyed out.</param>
+        public void Show(IList<DisplayInfo> connected, IList<DisplayInfo> unavailable, Profile profile)
         {
             displays = connected;
+            others = unavailable;
             chosen = new List<string>(profile.DisplayIds);
             Text = Summary();
             if (!menu.Visible) return;
-            foreach (ToolStripItem item in menu.Items) UpdateTick(item as ToolStripMenuItem);
+            foreach (ToolStripItem item in menu.Items) UpdateTick(item);
         }
 
         private string Summary()
@@ -76,11 +79,11 @@ namespace GammaNut.App.Controls
             menu.Items.Add(item);
         }
 
-        private void UpdateTick(ToolStripMenuItem item)
+        private void UpdateTick(ToolStripItem item)
         {
-            if (item == null) return;
-            string id = (string)item.Tag;
-            item.Checked = id.Length == 0 ? chosen.Count == 0 : IsChosen(id);
+            string id = item.Tag as string;
+            if (id == null) return;
+            ((ToolStripMenuItem)item).Checked = id.Length == 0 ? chosen.Count == 0 : IsChosen(id);
         }
 
         private void Toggle(string id)
@@ -103,6 +106,10 @@ namespace GammaNut.App.Controls
                 bool connected = false;
                 foreach (DisplayInfo display in displays) connected |= string.Equals(id, display.Id, StringComparison.OrdinalIgnoreCase);
                 if (!connected) AddItem("A monitor that is not connected", id);
+            }
+            foreach (DisplayInfo display in others)
+            {
+                menu.Items.Add(new ToolStripMenuItem(Describe(display).Replace("&", "&&") + " (not on the NVIDIA card)") { Enabled = false });
             }
             menu.MinimumSize = new System.Drawing.Size(Width, 0);
             menu.Show(this, new System.Drawing.Point(0, Height));

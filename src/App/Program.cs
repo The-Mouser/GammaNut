@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using GammaNut.Core;
 
 namespace GammaNut.App
 {
@@ -38,7 +39,9 @@ namespace GammaNut.App
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { Report(e.Exception); };
 
                 bool startHidden = Array.IndexOf(arguments, TrayArgument) >= 0;
-                using (controller = new AppController(showMessage, startHidden))
+                IDisplayDriver driver = StartupCheck.Run(showMessage, ref startHidden);
+                if (driver == null) return;
+                using (controller = new AppController(showMessage, startHidden, driver))
                 {
                     Application.Run(controller);
                 }

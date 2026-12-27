@@ -17,6 +17,8 @@ jobs:
       - name: Build with the compiler that ships in Windows
         shell: cmd
         run: build.cmd
+      - name: Refuse to run without an NVIDIA card
+        run: tests/NoNvidiaCheck.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: GammaNut

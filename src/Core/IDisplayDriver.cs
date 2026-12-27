@@ -39,18 +39,27 @@ namespace GammaNut.Core
         NoDisplay = 1,
         CurveRefused = 2,
         VibranceFailed = 4,
-        HueFailed = 8,
-        NotNvidia = 16
+        HueFailed = 8
     }
 
     public interface IDisplayDriver
     {
+        /// <summary>The monitors that the NVIDIA card drives. GammaNut never touches any other.</summary>
         IList<DisplayInfo> GetDisplays();
+
+        /// <summary>The other monitors of the PC, only to explain why they are left alone.</summary>
+        IList<DisplayInfo> GetOtherDisplays();
+
+        /// <summary>Call when monitors are plugged in or modes change.</summary>
+        void ForgetDisplays();
 
         /// <summary>Sets vibrance and hue, and the curve too unless only the other two have changed.</summary>
         ApplyProblems Apply(DisplayInfo display, ColorSettings settings, bool withCurve);
 
         /// <summary>Whether the monitor still has the curve of these settings. Called every few seconds, so it has to be light.</summary>
         bool HasCurve(DisplayInfo display, ColorSettings settings);
+
+        /// <summary>A plain text summary for bug reports. It holds no user name, path or serial number.</summary>
+        string Describe();
     }
 }

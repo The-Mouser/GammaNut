@@ -5,7 +5,6 @@ using System.IO;
 using System.Windows.Forms;
 using GammaNut.App.Controls;
 using GammaNut.Core;
-using GammaNut.Driver;
 using Microsoft.Win32;
 
 namespace GammaNut.App
@@ -20,13 +19,11 @@ namespace GammaNut.App
         private const int MaxSaveDelayMs = 600000;
         private const int RepairIntervalMs = 2000;
 
-        // When Windows starts the app, the driver and the monitors get time to finish starting first.
-        private const int SignInDelayMs = 10000;
         private const int GuardMs = 30000;
 
         private readonly ProfileStore store = new ProfileStore(Path.Combine(Program.DataFolder, "settings.txt"));
         private readonly AppState state;
-        private readonly NvidiaDisplayDriver driver = new NvidiaDisplayDriver();
+        private readonly IDisplayDriver driver;
         private readonly ProfileSwitcher switcher;
         private readonly HotkeyWindow hotkeys;
         private readonly NotifyIcon tray = new NotifyIcon();
@@ -48,8 +45,10 @@ namespace GammaNut.App
         private bool announce;
         private bool exiting;
 
-        public AppController(int showMessage, bool startHidden)
+        /// <param name="driver">Already checked: GammaNut does not get this far without an NVIDIA card.</param>
+        public AppController(int showMessage, bool startHidden, IDisplayDriver driver)
         {
+            this.driver = driver;
             state = store.Load();
             switcher = new ProfileSwitcher(driver, state);
             uiThread.CreateControl();
@@ -84,8 +83,7 @@ namespace GammaNut.App
             }
             plugin = new PluginServer(DescribeForPlugin, RunPluginCommand);
             RegisterHotkeys();
-            if (startHidden) gate.Settle(SignInDelayMs);
-            else ApplyAfterSettling();
+            ApplyAfterSettling();
             if (!startHidden || state.Configured.Count == 0 || LeftOffAfterCrash) ShowWindow();
             if (store.DamagedCopy != null)
             {
@@ -110,9 +108,10 @@ namespace GammaNut.App
             get { return notConnected ? ApplyProblems.NoDisplay : lastProblems; }
         }
 
-        public bool IsNvidiaMissing
+        /// <summary>Monitors on other graphics, such as the one built into the processor. GammaNut leaves them alone.</summary>
+        public IList<DisplayInfo> OtherDisplays
         {
-            get { return driver.IsNvidiaMissing; }
+            get { return driver.GetOtherDisplays(); }
         }
 
         /// <summary>Changes are held back until Windows and the monitors are ready.</summary>

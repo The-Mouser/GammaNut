@@ -18,6 +18,12 @@ public class StateAndSwitchingTests
 
         public IList<DisplayInfo> GetDisplays() { return Displays; }
 
+        public IList<DisplayInfo> GetOtherDisplays() { return new DisplayInfo[0]; }
+
+        public void ForgetDisplays() { }
+
+        public string Describe() { return ""; }
+
         public readonly List<string> Calls = new List<string>();
         public bool RefusesCurves;
 

@@ -1,9 +1,12 @@
+<img src="docs/icon.png" width="96" height="96" alt="">
+
 # GammaNut
 
 Switch your NVIDIA color settings with a hotkey. Set up to ten profiles of brightness, contrast, gamma, digital
 vibrance and hue, then jump between them from any game, a keyboard or a stream deck.
 
-GammaNut is one small file for Windows 10 and 11. There is no installer.
+GammaNut is one small file for Windows 10 and 11. There is no installer. It needs an NVIDIA graphics card with its
+driver installed, and does not start without one.
 
 ![GammaNut window](docs/window.png)
 
@@ -80,13 +83,16 @@ checks each number against its slider's range. One unexpected line, and the whol
   desktop color settings**. It makes the driver ignore color changes from every app.
 - **HDR:** brightness, contrast and gamma also work while HDR is on. GammaNut adjusts everything up to the "SDR content
   brightness" set in Windows and leaves brighter highlights alone. Vibrance and hue are up to the NVIDIA driver.
-- **Laptops:** vibrance and hue work only on a screen that the NVIDIA card drives.
+- **NVIDIA only:** GammaNut looks for an NVIDIA card with a working driver before it does anything else. If there is
+  none, it says so and closes, and no display setting has been touched.
+- **Laptops and PCs with two graphics chips:** GammaNut changes only the monitors that the NVIDIA card drives. Many
+  laptops run their own screen from the Intel or AMD chip. Such a screen is greyed out in the **Apply to** list.
 - **Streaming:** these settings act on the signal to your monitor, after capture, so viewers normally see the
   original colors.
 - **Calibration:** a profile replaces a monitor calibration curve while it is active.
 - **After a crash:** if Windows or GammaNut stops suddenly within half a minute after new colors went on screen, no
   profile is switched on at the next start. When GammaNut starts with Windows, it waits ten seconds before it touches
-  the graphics driver.
+  the graphics driver, and gives a slow driver up to a minute.
 - **Sleep, lock and monitor changes:** GammaNut leaves the driver alone until the monitors are ready again. A switch
   you make in the meantime follows right after.
 - **Other color tools:** GammaNut can put your colors back when a game resets them. If another program keeps changing
@@ -107,7 +113,7 @@ The Stream Deck plugin needs Node.js 24. In `streamdeck`, run `npm ci`, `npm run
 | Folder | Contents |
 | --- | --- |
 | `src/Core` | Profiles, switching, file formats and the curve. No Windows or NVIDIA code. |
-| `src/Driver` | NVAPI for vibrance and hue, and the Windows call for the curve |
+| `src/Driver` | NVAPI for the NVIDIA check, vibrance and hue, and the Windows call for the curve |
 | `src/App` | Window, tray icon, hotkeys and the connection for the Stream Deck plugin |
 | `streamdeck` | The Stream Deck plugin, in TypeScript with Elgato's SDK |
 | `tests` | Tests for `src/Core`, including a damaged-file test for imports |
