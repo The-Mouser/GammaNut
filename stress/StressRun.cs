@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Pipes;
 using System.Reflection;
@@ -8,13 +11,15 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using GammaNut.Core;
+using GammaNut.Driver;
 
 namespace GammaNut.App
 {
     /// <summary>
     /// Drives the real app on a throwaway Windows machine and prints what it does to the system: leaked
     /// handles, driver calls that never stop, and error boxes that come back. It changes screen colours and
-    /// writes GammaNut's settings folder, so it refuses to run where GammaNut has already been used.
+    /// writes GammaNut's settings folder, so it refuses to run where GammaNut has already been used. Without an
+    /// NVIDIA card it needs the stand-in library from nvapi64.c in System32.
     /// </summary>
     internal static class StressRun
     {
@@ -31,7 +36,10 @@ namespace GammaNut.App
             public bool Fails;
 
             public CountingDriver(IDisplayDriver real) { this.real = real; }
-            public System.Collections.Generic.IList<DisplayInfo> GetDisplays() { return real.GetDisplays(); }
+            public IList<DisplayInfo> GetDisplays() { return real.GetDisplays(); }
+            public IList<DisplayInfo> GetOtherDisplays() { return real.GetOtherDisplays(); }
+            public void ForgetDisplays() { real.ForgetDisplays(); }
+            public string Describe() { return real.Describe(); }
             public bool HasCurve(DisplayInfo display, ColorSettings settings) { return real.HasCurve(display, settings); }
             public ApplyProblems Apply(DisplayInfo display, ColorSettings settings, bool withCurve)
             {
@@ -60,11 +68,17 @@ namespace GammaNut.App
             Thread closer = new Thread(CloseBoxes) { IsBackground = true };
             closer.Start();
 
-            AppController app = new AppController(0xC123, false);
+            string problem;
+            IDisplayDriver real = NvidiaDisplayDriver.TryOpen(out problem);
+            if (real == null)
+            {
+                Console.WriteLine("No NVIDIA driver, not even the stand-in: " + problem);
+                return 3;
+            }
+            driver = new CountingDriver(real);
+            AppController app = new AppController(0xC123, false, driver);
             // As in Program.Main, so that an error stops the timers.
             typeof(Program).GetField("controller", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, app);
-            driver = new CountingDriver((IDisplayDriver)Field(app, "driver"));
-            typeof(ProfileSwitcher).GetField("driver", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(Switcher(app), driver);
             for (int i = 0; i < 10; i++) app.AddProfile();
             Console.WriteLine(app.DescribeSystem());
 
@@ -72,6 +86,9 @@ namespace GammaNut.App
             LockedPc(app);
             HotkeyFlood(app);
             PluginFlood(app);
+            PluginTraffic(app, true);
+            PluginTraffic(app, false);
+            DamagedPictures();
             RepairLoop(app);
             LockedSettings(app);
             RepeatedErrors(app);
@@ -138,6 +155,97 @@ namespace GammaNut.App
             }
         }
 
+        /// <summary>
+        /// Switches for ten seconds while a plugin is connected. Every switch sends it all the key images. A
+        /// plugin that hangs does not read them, and nothing may pile up for it.
+        /// </summary>
+        private static void PluginTraffic(AppController app, bool reads)
+        {
+            string name = reads ? "PLUGIN THAT READS" : "PLUGIN THAT HANGS";
+            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".",
+                "GammaNut-" + Environment.UserName.ToLowerInvariant(), PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                pipe.Connect(6000);
+                long received = 0;
+                if (reads)
+                {
+                    Thread reader = new Thread(delegate()
+                    {
+                        byte[] buffer = new byte[65536];
+                        try
+                        {
+                            int length;
+                            while ((length = pipe.Read(buffer, 0, buffer.Length)) > 0) Interlocked.Add(ref received, length);
+                        }
+                        catch (IOException) { }
+                        catch (ObjectDisposedException) { }
+                    });
+                    reader.IsBackground = true;
+                    reader.Start();
+                }
+                Pump(1000);
+                Console.WriteLine(name + " before " + Usage() + ", " + KernelMemory());
+                Stopwatch time = Stopwatch.StartNew();
+                int switches = 0;
+                for (; time.ElapsedMilliseconds < 10000; switches++)
+                {
+                    app.Activate(1 + switches % 10);
+                    Pump(60);
+                }
+                Console.WriteLine(name + " after  " + Usage() + ", " + KernelMemory() + ", " + switches + " switches, "
+                    + Interlocked.Read(ref received) / 1024 + " KB received");
+            }
+            Pump(1000);
+            Console.WriteLine(name + " gone   " + Usage() + ", " + KernelMemory());
+        }
+
+        /// <summary>Opens damaged pictures the way the key dialog does. It may refuse them, and nothing else.</summary>
+        private static void DamagedPictures()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "damaged-picture");
+            Random random = new Random(1);
+            Dictionary<string, int> results = new Dictionary<string, int>();
+            byte[][] originals = new byte[2][];
+            using (Bitmap picture = new Bitmap(300, 200))
+            {
+                for (int i = 0; i < 60000; i++) picture.SetPixel(i % 300, i / 300, Color.FromArgb(random.Next(256), i % 256, 90));
+                ImageFormat[] formats = { ImageFormat.Png, ImageFormat.Jpeg };
+                for (int i = 0; i < 2; i++)
+                {
+                    using (MemoryStream stream = new MemoryStream())
+                    {
+                        picture.Save(stream, formats[i]);
+                        originals[i] = stream.ToArray();
+                    }
+                }
+            }
+            Console.WriteLine("PICTURES before " + Usage());
+            Stopwatch time = Stopwatch.StartNew();
+            for (int i = 0; time.ElapsedMilliseconds < 10000; i++)
+            {
+                byte[] file = (byte[])originals[i % 2].Clone();
+                // Most damage goes into the headers, where the sizes are.
+                for (int n = random.Next(1, 6); n > 0; n--) file[random.Next(random.Next(2) == 0 ? 700 : file.Length)] = (byte)random.Next(256);
+                if (random.Next(4) == 0) Array.Resize(ref file, random.Next(file.Length));
+                File.WriteAllBytes(path, file);
+                string result = "opened";
+                try
+                {
+                    KeyPictures.Open(path).Dispose();
+                }
+                catch (Exception problem)
+                {
+                    result = problem.GetType().Name;
+                }
+                int count;
+                results.TryGetValue(result, out count);
+                results[result] = count + 1;
+            }
+            File.Delete(path);
+            Console.WriteLine("PICTURES after  " + Usage());
+            foreach (KeyValuePair<string, int> result in results) Console.WriteLine("PICTURES " + result.Value + " " + result.Key);
+        }
+
         /// <summary>Locks the PC as far as the app can tell, presses a stream deck key, and unlocks it again.</summary>
         private static void LockedPc(AppController app)
         {
@@ -185,7 +293,7 @@ namespace GammaNut.App
                     + string.Join(", ", Array.ConvertAll(Directory.GetFiles(Program.DataFolder), new Converter<string, string>(Path.GetFileName))));
                 try
                 {
-                    using (new AppController(0xC123, true)) Console.WriteLine("LOCKED FILE the app still starts");
+                    using (new AppController(0xC123, true, driver)) Console.WriteLine("LOCKED FILE the app still starts");
                 }
                 catch (Exception problem)
                 {
@@ -237,6 +345,15 @@ namespace GammaNut.App
             }
         }
 
+        /// <summary>Memory of Windows itself. Running out of it takes the whole PC down, not just the app.</summary>
+        private static string KernelMemory()
+        {
+            PerformanceInfo info = new PerformanceInfo { Size = Marshal.SizeOf(typeof(PerformanceInfo)) };
+            if (!GetPerformanceInfo(ref info, info.Size)) return "kernel memory unknown";
+            long page = info.PageSize.ToInt64();
+            return "kernel memory " + (info.KernelPaged.ToInt64() + info.KernelNonpaged.ToInt64()) * page / 1048576 + " MB";
+        }
+
         private static void CloseBoxes()
         {
             uint own = (uint)Process.GetCurrentProcess().Id;
@@ -257,6 +374,18 @@ namespace GammaNut.App
             }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PerformanceInfo
+        {
+            public int Size;
+            public IntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache;
+            public IntPtr KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+            public int Handles, Processes, Threads;
+        }
+
+        [DllImport("psapi.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetPerformanceInfo(ref PerformanceInfo info, int size);
         [DllImport("user32.dll")] private static extern int GetGuiResources(IntPtr process, int kind);
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);

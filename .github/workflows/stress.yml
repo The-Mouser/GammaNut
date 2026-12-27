@@ -1,7 +1,8 @@
 name: Stress
 
 # Runs the real app on a throwaway Windows machine and prints leaked handles, endless driver calls and
-# repeating error boxes. The machine has no NVIDIA card, so it cannot test the NVIDIA driver itself.
+# repeating error boxes. The machine has no NVIDIA card, so a stand-in library takes the place of the NVIDIA
+# driver. How the real driver behaves stays untested.
 on:
   push:
     paths: [stress/**, .github/workflows/stress.yml]
@@ -13,7 +14,7 @@ permissions:
 jobs:
   stress:
     runs-on: windows-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +25,9 @@ jobs:
       - name: Build the app
         shell: cmd
         run: build.cmd
+      - name: Install the stand-in for the NVIDIA library
+        shell: cmd
+        run: gcc -O2 -Wall -shared -o %WINDIR%\System32\nvapi64.dll stress\nvapi64.c
       - name: Build the stress run
         shell: cmd
         run: >
