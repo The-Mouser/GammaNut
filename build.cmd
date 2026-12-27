@@ -9,6 +9,6 @@ if not exist "%CSC%" (
 )
 "%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /out:GammaNut.exe ^
   /win32icon:assets\GammaNut.ico /win32manifest:assets\app.manifest /resource:assets\GammaNut.ico,GammaNut.ico ^
-  /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /recurse:src\*.cs
+  /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /recurse:src\*.cs
 if errorlevel 1 exit /b 1
 echo Built %CD%\GammaNut.exe

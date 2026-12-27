@@ -16,6 +16,9 @@ namespace GammaNut.Driver
         private const int GetSourceName = 1;
         private const int GetTargetName = 2;
         private const int GetAdvancedColor = 9;
+        private const int GetSdrWhiteLevel = 11;
+        private const int GetAdvancedColor2 = 15;
+        private const int HdrMode = 2;
 
         public static List<DisplayInfo> List()
         {
@@ -52,6 +55,7 @@ namespace GammaNut.Driver
             ModeInfo[] modes = new ModeInfo[modeCount];
             if (QueryDisplayConfig(OnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != 0) return;
 
+            HashSet<DisplayInfo> named = new HashSet<DisplayInfo>();
             for (int i = 0; i < pathCount; i++)
             {
                 SourceName source = new SourceName();
@@ -68,17 +72,35 @@ namespace GammaNut.Driver
                 target.Header = NewHeader(GetTargetName, typeof(TargetName), paths[i].TargetAdapter, paths[i].TargetId);
                 if (DisplayConfigGetDeviceInfo(ref target) == 0 && !string.IsNullOrEmpty(target.FriendlyName))
                 {
-                    display.FriendlyName = target.FriendlyName;
+                    // Duplicated monitors, such as one mirrored to a capture card, share a single Windows display.
+                    display.FriendlyName = named.Add(display)
+                        ? target.FriendlyName
+                        : display.FriendlyName + " + " + target.FriendlyName;
                 }
-
-                AdvancedColor color = new AdvancedColor();
-                color.Header = NewHeader(GetAdvancedColor, typeof(AdvancedColor), paths[i].TargetAdapter, paths[i].TargetId);
-                if (DisplayConfigGetDeviceInfo(ref color) == 0)
+                if (!IsHdr(paths[i])) continue;
+                display.IsHdr = true;
+                WhiteLevel white = new WhiteLevel();
+                white.Header = NewHeader(GetSdrWhiteLevel, typeof(WhiteLevel), paths[i].TargetAdapter, paths[i].TargetId);
+                // The level counts in thousandths of 80 nits.
+                if (DisplayConfigGetDeviceInfo(ref white) == 0 && white.Level > 0)
                 {
-                    // Bit 1 is "advanced colour on". Bit 2 marks automatic colour management, which is not HDR.
-                    display.IsHdr = (color.Flags & 2) != 0 && (color.Flags & 4) == 0;
+                    display.WhiteNits = Math.Max(80, Math.Min(1000, white.Level * 80 / 1000.0));
                 }
             }
+        }
+
+        private static bool IsHdr(PathInfo path)
+        {
+            // Windows 11 24H2 and later answer this one, which names the mode outright.
+            AdvancedColor2 newer = new AdvancedColor2();
+            newer.Header = NewHeader(GetAdvancedColor2, typeof(AdvancedColor2), path.TargetAdapter, path.TargetId);
+            if (DisplayConfigGetDeviceInfo(ref newer) == 0) return newer.ActiveMode == HdrMode;
+
+            AdvancedColor older = new AdvancedColor();
+            older.Header = NewHeader(GetAdvancedColor, typeof(AdvancedColor), path.TargetAdapter, path.TargetId);
+            if (DisplayConfigGetDeviceInfo(ref older) != 0) return false;
+            // Bit 1 is "advanced colour on". Bit 2 marks automatic colour management, which is not HDR.
+            return (older.Flags & 2) != 0 && (older.Flags & 4) == 0;
         }
 
         private static DisplayDevice NewDevice()
@@ -110,6 +132,12 @@ namespace GammaNut.Driver
 
         [DllImport("user32.dll")]
         private static extern int DisplayConfigGetDeviceInfo(ref AdvancedColor info);
+
+        [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo(ref AdvancedColor2 info);
+
+        [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo(ref WhiteLevel info);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DisplayDevice
@@ -176,6 +204,23 @@ namespace GammaNut.Driver
             public uint Flags;
             public int Encoding;
             public int BitsPerChannel;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct AdvancedColor2
+        {
+            public InfoHeader Header;
+            public uint Flags;
+            public int Encoding;
+            public int BitsPerChannel;
+            public int ActiveMode;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct WhiteLevel
+        {
+            public InfoHeader Header;
+            public uint Level;
         }
     }
 }
