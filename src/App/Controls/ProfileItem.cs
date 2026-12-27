@@ -5,18 +5,23 @@ using System.Windows.Forms;
 
 namespace GammaNut.App.Controls
 {
-    /// <summary>One line in the profile list: a name with its hotkey below. The active one has a green bar.</summary>
+    /// <summary>
+    /// One line in the profile list: a name with its hotkey below. The active one has a green bar, and one with
+    /// changes that are not applied yet says so.
+    /// </summary>
     internal sealed class ProfileItem : Control
     {
         private readonly string detail;
         private readonly bool active;
+        private readonly bool isPreview;
         private bool hovered;
 
-        public ProfileItem(string name, string detail, bool active)
+        public ProfileItem(string name, string hotkey, bool active, bool isPreview)
         {
             Text = name;
-            this.detail = detail;
+            detail = isPreview ? "Not applied \u00B7 " + hotkey : hotkey;
             this.active = active;
+            this.isPreview = isPreview;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                 | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.Sidebar;
@@ -59,7 +64,7 @@ namespace GammaNut.App.Controls
             TextRenderer.DrawText(g, Text, active ? Theme.Strong : Theme.Body,
                 new Rectangle(left, Theme.Px(2), width, Theme.Px(20)), Theme.Text, flags);
             TextRenderer.DrawText(g, detail, Theme.Small,
-                new Rectangle(left, Theme.Px(20), width, Theme.Px(18)), Theme.Muted, flags);
+                new Rectangle(left, Theme.Px(20), width, Theme.Px(18)), isPreview ? Theme.Warning : Theme.Muted, flags);
         }
     }
 }

@@ -12,8 +12,10 @@ GammaNut is one small file for Windows 10 and 11. There is no installer.
 1. Download `GammaNut.zip` from Releases and extract it to a folder you will keep.
 2. Run `GammaNut.exe`. Windows may say it does not recognize the app, because the file is not signed. Choose
    **More info**, then **Run anyway**.
-3. Choose **Add profile**, give it a name and a hotkey, and move the sliders. Every change shows at once and saves
-   itself.
+3. Choose **Add profile**, give it a name and a hotkey, and move the sliders. Every change shows on screen at once as
+   a preview.
+4. Press **Apply** to keep the new colors in the profile, or **Cancel** to go back to the old ones. You can switch to
+   other profiles to compare before you decide.
 
 | Default hotkey | What it does |
 | --- | --- |
@@ -74,6 +76,10 @@ checks each number against its slider's range. One unexpected line, and the whol
 - **Streaming:** these settings act on the signal to your monitor, after capture, so viewers normally see the
   original colors.
 - **Calibration:** a profile replaces a monitor calibration curve while it is active.
+- **After a crash:** if Windows or GammaNut stops suddenly just after a profile was switched on, that profile stays off
+  at the next start. When GammaNut starts with Windows, it waits ten seconds before it touches the graphics driver.
+- **Sleep, lock and monitor changes:** GammaNut leaves the driver alone until the monitors are ready again. A switch
+  you make in the meantime follows right after.
 - **Other color tools:** GammaNut can put your colors back when a game resets them. If another program keeps changing
   them, GammaNut gives way until your next switch.
 - **Game rules:** GammaNut does not touch games. It changes the monitor output, as the NVIDIA Control Panel does.

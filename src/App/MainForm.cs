@@ -23,6 +23,8 @@ namespace GammaNut.App
         private readonly Label status = new Label();
         private readonly FlatButton unlock = new FlatButton("Allow strong curves...", false);
         private readonly FlatButton export = new FlatButton("Export...", false);
+        private readonly FlatButton apply = new FlatButton("Apply", true);
+        private readonly FlatButton cancel = new FlatButton("Cancel", false);
         private readonly TextBox name = new TextBox();
         private readonly HotkeyBox hotkey = new HotkeyBox("Hotkey");
         private readonly MonitorButton monitors = new MonitorButton("Apply to");
@@ -77,8 +79,11 @@ namespace GammaNut.App
             list.SuspendLayout();
             while (list.Controls.Count > 0) list.Controls[0].Dispose();
 
-            AddItem("NVIDIA defaults", controller.State.DefaultsHotkey, 0);
-            foreach (Profile profile in controller.State.Configured) AddItem(profile.Name, profile.Hotkey, profile.Slot);
+            AddItem("NVIDIA defaults", controller.State.DefaultsHotkey, 0, false);
+            foreach (Profile profile in controller.State.Configured)
+            {
+                AddItem(profile.Name, profile.Hotkey, profile.Slot, profile.Preview != null);
+            }
             if (controller.State.FreeSlots > 0)
             {
                 FlatButton add = new FlatButton("+  Add profile", false);
@@ -88,7 +93,13 @@ namespace GammaNut.App
                 Place(add);
             }
             list.ResumeLayout();
-            if (hadFocus) list.Controls[IndexOfActive()].Focus();
+            if (hadFocus) FocusActiveItem();
+        }
+
+        /// <summary>Takes the focus off a button that is about to go grey, or it would land on the next button.</summary>
+        private void FocusActiveItem()
+        {
+            list.Controls[IndexOfActive()].Focus();
         }
 
         private int IndexOfActive()
@@ -97,9 +108,10 @@ namespace GammaNut.App
             return 1 + profiles.FindIndex(delegate(Profile p) { return p.Slot == controller.State.ActiveSlot; });
         }
 
-        private void AddItem(string text, Hotkey key, int slot)
+        private void AddItem(string text, Hotkey key, int slot, bool isPreview)
         {
-            ProfileItem item = new ProfileItem(text, key.IsEmpty ? "No hotkey" : key.ToString(), controller.State.ActiveSlot == slot);
+            ProfileItem item = new ProfileItem(text, key.IsEmpty ? "No hotkey" : key.ToString(),
+                controller.State.ActiveSlot == slot, isPreview);
             // Deferred, because the click rebuilds this list and would dispose the item in its own event.
             item.Click += delegate
             {
@@ -134,7 +146,8 @@ namespace GammaNut.App
 
             monitors.Show(controller.Displays, profile);
             if (shownSlot != profile.Slot) channel.Select(AllChannels);
-            ShowSliders(profile.Settings);
+            ShowSliders(profile.Shown);
+            apply.Enabled = cancel.Enabled = profile.Preview != null;
         }
 
         private void ShowSliders(ColorSettings s)
@@ -162,8 +175,8 @@ namespace GammaNut.App
         {
             Profile profile = Active;
             if (loading || profile == null) return;
-            ColorSettings s = profile.Settings;
-            controller.Edit(new ColorSettings(
+            ColorSettings s = profile.Shown;
+            controller.Preview(new ColorSettings(
                 EditChannel(s.Red, RedChannel, sender),
                 EditChannel(s.Green, GreenChannel, sender),
                 EditChannel(s.Blue, BlueChannel, sender),
@@ -185,8 +198,12 @@ namespace GammaNut.App
         {
             ApplyProblems problems = controller.Problems;
             string text = "";
-            if ((problems & ApplyProblems.NoDisplay) != 0) text = "That monitor is not connected.";
-            else if (!controller.HasNvidiaDriver)
+            if (controller.StorageProblem != null) text = controller.StorageProblem;
+            else if (controller.LeftOffAfterCrash)
+                text = "GammaNut or Windows stopped suddenly last time, so your profile was left off. Pick it to use it again.";
+            else if ((problems & ApplyProblems.NoDisplay) != 0) text = "That monitor is not connected.";
+            else if (controller.IsWaiting) text = "Waiting a moment for Windows and the monitors to get ready.";
+            else if (controller.IsNvidiaMissing)
                 text = "No NVIDIA driver was found. Brightness, contrast and gamma work, but vibrance and hue do not.";
             else if ((problems & ApplyProblems.CurveRefused) != 0)
                 text = WindowsSettings.FullRangeAllowed
@@ -198,9 +215,11 @@ namespace GammaNut.App
                 text = "The NVIDIA driver did not accept the vibrance or hue setting.";
             else if (controller.RefusedHotkeys.Count > 0)
                 text = "Another program already uses " + string.Join(", ", controller.RefusedHotkeys) + ".";
-            // Not a problem, just the one NVIDIA setting that blocks these controls in HDR.
-            bool hint = text.Length == 0 && ShowsOnHdr();
-            if (hint) text = "HDR is on. If nothing changes, turn off \"Override to reference mode\" in the NVIDIA Control Panel.";
+            // Not problems, just good to know. The second is the one NVIDIA setting that blocks these controls in HDR.
+            bool hint = text.Length == 0;
+            if (hint && Active != null && Active.Preview != null) text = "This is a preview. Apply keeps it, and Cancel goes back.";
+            else if (hint && ShowsOnHdr())
+                text = "HDR is on. If nothing changes, turn off \"Override to reference mode\" in the NVIDIA Control Panel.";
             status.ForeColor = hint ? Theme.Muted : Theme.Warning;
             status.Text = text;
             unlock.Visible = (problems & ApplyProblems.CurveRefused) != 0 && !WindowsSettings.FullRangeAllowed;
@@ -307,7 +326,7 @@ namespace GammaNut.App
             channel.AddChoice("Green", GreenChannel);
             channel.AddChoice("Blue", BlueChannel);
             channel.Select(AllChannels);
-            channel.Chosen += delegate { ShowSliders(Active.Settings); };
+            channel.Chosen += delegate { ShowSliders(Active.Shown); };
 
             int top = Theme.Px(206);
             foreach (SliderRow row in new[] { brightness, contrast, gamma, vibrance, hue })
@@ -318,11 +337,16 @@ namespace GammaNut.App
                 top += Theme.Px(48);
             }
 
-            FlatButton restore = new FlatButton("Restore defaults", false);
-            restore.SetBounds(pad, top + Theme.Px(14), Theme.Px(150), Theme.Px(32));
-            restore.Click += delegate { controller.Edit(ColorSettings.Default); };
+            int buttons = top + Theme.Px(14);
+            apply.SetBounds(pad, buttons, Theme.Px(130), Theme.Px(32));
+            apply.Click += delegate { FocusActiveItem(); controller.ApplyPreview(); };
+            cancel.SetBounds(apply.Right + Theme.Px(8), buttons, Theme.Px(100), Theme.Px(32));
+            cancel.Click += delegate { FocusActiveItem(); controller.CancelPreview(); };
             FlatButton delete = new FlatButton("Delete profile", false);
-            delete.SetBounds(pad + width - Theme.Px(150), restore.Top, Theme.Px(150), Theme.Px(32));
+            delete.SetBounds(pad + width - Theme.Px(120), buttons, Theme.Px(120), Theme.Px(32));
+            FlatButton restore = new FlatButton("Restore defaults", false);
+            restore.SetBounds(delete.Left - Theme.Px(138), buttons, Theme.Px(130), Theme.Px(32));
+            restore.Click += delegate { controller.Preview(ColorSettings.Default); };
             delete.Click += delegate
             {
                 DialogResult answer = MessageBox.Show(this, "Delete the profile \"" + Active.Name + "\"?", "GammaNut",
@@ -336,7 +360,7 @@ namespace GammaNut.App
             status.SetBounds(area.X + pad, area.Height - Theme.Px(52), width - Theme.Px(180), Theme.Px(40));
             unlock.Click += delegate { Unlock(); };
 
-            editor.Controls.AddRange(new Control[] { title, restore, delete });
+            editor.Controls.AddRange(new Control[] { title, apply, cancel, restore, delete });
             Controls.Add(editor);
             Controls.Add(status);
             Controls.Add(unlock);
@@ -359,7 +383,8 @@ namespace GammaNut.App
             Label title = NewLabel("NVIDIA defaults are showing", Theme.Text, Theme.Title);
             title.SetBounds(pad, Theme.Px(18), width, Theme.Px(32));
             Label text = NewLabel(
-                "Pick a profile on the left to use it and change it, or add a new one.\n\n"
+                "Pick a profile on the left to use it and change it, or add a new one. Changes show at once, and Apply "
+                + "keeps them.\n\n"
                 + "A profile holds brightness, contrast, gamma, digital vibrance and hue. Give it a hotkey and you can "
                 + "switch to it from any game or program. You can set up ten.", Theme.Muted, Theme.Body);
             text.TextAlign = ContentAlignment.TopLeft;

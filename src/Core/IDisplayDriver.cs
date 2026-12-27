@@ -13,7 +13,6 @@ namespace GammaNut.Core
 
         public string FriendlyName;
         public bool IsPrimary;
-        public bool IsNvidia;
         public bool IsHdr;
 
         /// <summary>How bright Windows shows ordinary white in HDR mode ("SDR content brightness").</summary>
@@ -47,7 +46,11 @@ namespace GammaNut.Core
     public interface IDisplayDriver
     {
         IList<DisplayInfo> GetDisplays();
-        ApplyProblems Apply(DisplayInfo display, ColorSettings settings);
-        bool IsApplied(DisplayInfo display, ColorSettings settings);
+
+        /// <summary>Sets vibrance and hue, and the curve too unless only the other two have changed.</summary>
+        ApplyProblems Apply(DisplayInfo display, ColorSettings settings, bool withCurve);
+
+        /// <summary>Whether the monitor still has the curve of these settings. Called every few seconds, so it has to be light.</summary>
+        bool HasCurve(DisplayInfo display, ColorSettings settings);
     }
 }
