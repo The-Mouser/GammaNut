@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using GammaNut.Core;
 
@@ -19,10 +20,11 @@ namespace GammaNut.App
     {
         private const int MaxClients = 4;
         private const int RetryDelayMs = 5000;
+        private const int WriteTimeoutMs = 5000;
 
         private readonly Func<string> describe;
         private readonly Action<PluginCommand, int> run;
-        private readonly List<NamedPipeServerStream> clients = new List<NamedPipeServerStream>();
+        private readonly List<Client> clients = new List<Client>();
         private NamedPipeServerStream waiting;
         private string lastSent = "";
         private bool disposed;
@@ -46,7 +48,7 @@ namespace GammaNut.App
             string state = describe();
             if (state == lastSent) return;
             lastSent = state;
-            foreach (NamedPipeServerStream client in clients.ToArray()) Send(client, state);
+            foreach (Client client in clients.ToArray()) Send(client, state);
         }
 
         private async void Accept()
@@ -59,11 +61,11 @@ namespace GammaNut.App
                     {
                         waiting = Open();
                         await Task.Factory.FromAsync(waiting.BeginWaitForConnection, waiting.EndWaitForConnection, null);
-                        NamedPipeServerStream client = waiting;
+                        Client client = new Client(waiting);
                         waiting = null;
                         if (disposed)
                         {
-                            client.Dispose();
+                            client.Pipe.Dispose();
                             return;
                         }
                         clients.Add(client);
@@ -92,7 +94,7 @@ namespace GammaNut.App
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
         }
 
-        private async void Serve(NamedPipeServerStream client)
+        private async void Serve(Client client)
         {
             lastSent = describe();
             Send(client, lastSent);
@@ -101,7 +103,7 @@ namespace GammaNut.App
             try
             {
                 int length;
-                while ((length = await client.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                while ((length = await client.Pipe.ReadAsync(buffer, 0, buffer.Length)) > 0)
                 {
                     for (int i = 0; i < length; i++)
                     {
@@ -121,30 +123,66 @@ namespace GammaNut.App
             }
             catch (IOException) { }
             catch (ObjectDisposedException) { }
+            catch (OperationCanceledException) { }
             finally
             {
                 // Also where a client that says anything unexpected ends up.
                 clients.Remove(client);
-                client.Dispose();
+                client.Pipe.Dispose();
             }
         }
 
-        private static async void Send(NamedPipeServerStream client, string message)
+        /// <summary>
+        /// Writes one message at a time. While a plugin is still reading, only the newest state waits for it, and
+        /// one that has stopped reading is disconnected.
+        /// </summary>
+        private static async void Send(Client client, string message)
         {
+            client.Next = message;
+            if (client.IsWriting) return;
+            client.IsWriting = true;
             try
             {
-                byte[] bytes = Encoding.UTF8.GetBytes(message);
-                await client.WriteAsync(bytes, 0, bytes.Length);
+                while (client.Next != null)
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(client.Next);
+                    client.Next = null;
+                    using (CancellationTokenSource timeout = new CancellationTokenSource(WriteTimeoutMs))
+                    using (timeout.Token.Register(client.Pipe.Dispose))
+                    {
+                        await client.Pipe.WriteAsync(bytes, 0, bytes.Length);
+                    }
+                }
             }
             catch (IOException) { }
             catch (InvalidOperationException) { }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                client.IsWriting = false;
+            }
         }
 
         public void Dispose()
         {
             disposed = true;
             if (waiting != null) waiting.Dispose();
-            foreach (NamedPipeServerStream client in clients.ToArray()) client.Dispose();
+            foreach (Client client in clients.ToArray()) client.Pipe.Dispose();
+        }
+
+        private sealed class Client
+        {
+            public readonly NamedPipeServerStream Pipe;
+
+            /// <summary>The state to send after the current write, or null.</summary>
+            public string Next;
+
+            public bool IsWriting;
+
+            public Client(NamedPipeServerStream pipe)
+            {
+                Pipe = pipe;
+            }
         }
     }
 }

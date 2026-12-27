@@ -460,7 +460,7 @@ public class StateAndSwitchingTests
     }
 
     [Fact]
-    public void AStartThatEndedAbruptlyIsNoticedOnce()
+    public void AnAbruptEndIsNoticedUntilARunGoesWell()
     {
         InTemporaryFolder(delegate(string path)
         {
@@ -468,13 +468,41 @@ public class StateAndSwitchingTests
             StartGuard first = new StartGuard(path);
             Assert.False(first.LastRunBroke);
             Assert.True(first.Watch(colors));
+
+            // The user has not answered the question about it yet, or the next start crashes as well.
+            Assert.True(new StartGuard(path).LastRunBroke);
+            StartGuard third = new StartGuard(path);
+            Assert.True(third.LastRunBroke);
+            third.BeginStart();
+            third.Survived();
+
+            StartGuard fourth = new StartGuard(path);
+            Assert.False(fourth.LastRunBroke);
+            fourth.Watch(colors);
+            fourth.End();
+            Assert.False(new StartGuard(path).LastRunBroke);
+        });
+    }
+
+    [Fact]
+    public void TheFirstUseOfTheDriverIsGuarded()
+    {
+        InTemporaryFolder(delegate(string path)
+        {
+            StartGuard guard = new StartGuard(path);
+            guard.BeginStart();
             Assert.True(new StartGuard(path).LastRunBroke);
 
-            StartGuard third = new StartGuard(path);
-            Assert.False(third.LastRunBroke);
-            third.Watch(colors);
-            third.End();
-            Assert.False(new StartGuard(path).LastRunBroke);
+            // The driver was not ready, which is not a crash.
+            guard.CancelStart();
+            Assert.False(File.Exists(path));
+
+            // But that does not make an earlier crash good.
+            guard.BeginStart();
+            StartGuard next = new StartGuard(path);
+            next.BeginStart();
+            next.CancelStart();
+            Assert.True(new StartGuard(path).LastRunBroke);
         });
     }
 

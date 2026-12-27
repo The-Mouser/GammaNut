@@ -32,7 +32,7 @@ namespace GammaNut.App
         private readonly Timer saveTimer = new Timer { Interval = SaveDelayMs };
         private readonly Timer repairTimer = new Timer { Interval = RepairIntervalMs };
         private readonly Timer guardTimer = new Timer { Interval = GuardMs };
-        private readonly StartGuard guard = new StartGuard(Path.Combine(Program.DataFolder, "starting.txt"));
+        private readonly StartGuard guard;
         private readonly UpdateGate gate;
         private readonly List<string> refusedHotkeys = new List<string>();
         private readonly KeyPictures pictures = new KeyPictures(Path.Combine(Program.DataFolder, "pictures"));
@@ -46,9 +46,11 @@ namespace GammaNut.App
         private bool exiting;
 
         /// <param name="driver">Already checked: GammaNut does not get this far without an NVIDIA card.</param>
-        public AppController(int showMessage, bool startHidden, IDisplayDriver driver)
+        /// <param name="guard">Already watching, because the driver has been used.</param>
+        public AppController(int showMessage, bool startHidden, IDisplayDriver driver, StartGuard guard)
         {
             this.driver = driver;
+            this.guard = guard;
             state = store.Load();
             switcher = new ProfileSwitcher(driver, state);
             uiThread.CreateControl();
@@ -61,6 +63,7 @@ namespace GammaNut.App
             saveTimer.Tick += delegate { SaveNow(); };
             repairTimer.Tick += delegate { if (gate.IsOpen && switcher.RepairIfChanged() > 0) gate.Request(); };
             guardTimer.Tick += delegate { guardTimer.Stop(); guard.Survived(); };
+            guardTimer.Start();
 
             DarkMenu.Apply(menu);
             tray.Icon = LoadIcon(SystemInformation.SmallIconSize);

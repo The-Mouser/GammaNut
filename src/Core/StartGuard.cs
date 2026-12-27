@@ -6,9 +6,10 @@ using System.Text;
 namespace GammaNut.Core
 {
     /// <summary>
-    /// Keeps colors that came just before a crash from coming back at every start. A small file marks the time
-    /// from when new colors go on screen until they have lasted half a minute. A normal exit removes it too. If
-    /// it is still there at the next start, something ended abruptly, and the last profile stays off.
+    /// Keeps a crash from repeating at every start. A small file marks the time from when the graphics driver is
+    /// first used, or new colors go on screen, until that has lasted half a minute. A normal exit removes it too.
+    /// If it is still there at the next start, something ended abruptly: the last profile stays off, and a start
+    /// by Windows asks before it uses the driver. It stays there until a run goes well.
     /// </summary>
     public sealed class StartGuard
     {
@@ -20,11 +21,22 @@ namespace GammaNut.Core
         public StartGuard(string path)
         {
             this.path = path;
-            LastRunBroke = File.Exists(path);
-            End();
+            LastRunBroke = marked = File.Exists(path);
         }
 
         public bool LastRunBroke { get; private set; }
+
+        /// <summary>Call before the first use of the graphics driver.</summary>
+        public void BeginStart()
+        {
+            if (!marked) Mark();
+        }
+
+        /// <summary>Call when the driver was not ready, so nothing came of the start.</summary>
+        public void CancelStart()
+        {
+            if (!LastRunBroke) End();
+        }
 
         /// <summary>
         /// Call before colors go on screen. Returns true when some of them have not proven themselves in this
@@ -35,7 +47,6 @@ namespace GammaNut.Core
             onScreen = colors;
             if (colors.TrueForAll(proven.Contains)) return false;
             if (!marked) Mark();
-            marked = true;
             return true;
         }
 
@@ -60,6 +71,7 @@ namespace GammaNut.Core
         /// <summary>Forces the file to the disk, or a system crash could lose it.</summary>
         private void Mark()
         {
+            marked = true;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path));

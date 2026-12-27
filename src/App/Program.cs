@@ -39,9 +39,10 @@ namespace GammaNut.App
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { Report(e.Exception); };
 
                 bool startHidden = Array.IndexOf(arguments, TrayArgument) >= 0;
-                IDisplayDriver driver = StartupCheck.Run(showMessage, ref startHidden);
+                StartGuard guard = new StartGuard(Path.Combine(DataFolder, "starting.txt"));
+                IDisplayDriver driver = StartupCheck.Run(showMessage, guard, ref startHidden);
                 if (driver == null) return;
-                using (controller = new AppController(showMessage, startHidden, driver))
+                using (controller = new AppController(showMessage, startHidden, driver, guard))
                 {
                     Application.Run(controller);
                 }
