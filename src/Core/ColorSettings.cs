@@ -81,11 +81,15 @@ namespace GammaNut.Core
             get { return Red.Equals(Green) && Green.Equals(Blue); }
         }
 
+        /// <summary>True when only vibrance or hue differ, if anything does.</summary>
+        public bool HasSameCurve(ColorSettings other)
+        {
+            return Red.Equals(other.Red) && Green.Equals(other.Green) && Blue.Equals(other.Blue);
+        }
+
         public bool Equals(ColorSettings other)
         {
-            return other != null
-                && Red.Equals(other.Red) && Green.Equals(other.Green) && Blue.Equals(other.Blue)
-                && Vibrance == other.Vibrance && Hue == other.Hue;
+            return other != null && HasSameCurve(other) && Vibrance == other.Vibrance && Hue == other.Hue;
         }
 
         public override bool Equals(object obj)

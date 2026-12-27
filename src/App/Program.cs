@@ -14,6 +14,9 @@ namespace GammaNut.App
         public static readonly string DataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GammaNut");
 
+        private static AppController controller;
+        private static string lastReport;
+
         [STAThread]
         private static void Main(string[] arguments)
         {
@@ -35,31 +38,31 @@ namespace GammaNut.App
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { Report(e.Exception); };
 
                 bool startHidden = Array.IndexOf(arguments, TrayArgument) >= 0;
-                using (AppController controller = new AppController(showMessage, startHidden))
+                using (controller = new AppController(showMessage, startHidden))
                 {
                     Application.Run(controller);
                 }
             }
         }
 
-        private static bool reporting;
-
         private static void Report(Exception problem)
         {
-            // A timer can fail again while the message is open. One message is enough.
-            if (reporting) return;
-            reporting = true;
+            if (controller != null) controller.StopAfterError();
+            // The same problem again would only add noise.
+            string report = problem.ToString();
+            if (report == lastReport) return;
+            lastReport = report;
+
             string log = Path.Combine(DataFolder, "errors.txt");
             try
             {
                 Directory.CreateDirectory(DataFolder);
-                File.AppendAllText(log, DateTime.Now.ToString("s") + " " + problem + Environment.NewLine);
+                File.AppendAllText(log, DateTime.Now.ToString("s") + " " + report + Environment.NewLine);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             MessageBox.Show("Something went wrong: " + problem.Message + "\n\nDetails are in " + log,
                 "GammaNut", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            reporting = false;
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]

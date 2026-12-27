@@ -1,3 +1,4 @@
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -7,6 +8,7 @@ namespace GammaNut.App.Controls
     {
         public FlatButton(string text, bool primary)
         {
+            this.primary = primary;
             Text = text;
             UseMnemonic = false;
             FlatStyle = FlatStyle.Flat;
@@ -20,6 +22,7 @@ namespace GammaNut.App.Controls
             Cursor = Cursors.Hand;
         }
 
+        private readonly bool primary;
         private bool opensList;
 
         /// <summary>Gives the button the look of a field that opens a list.</summary>
@@ -30,6 +33,14 @@ namespace GammaNut.App.Controls
             BackColor = Theme.Field;
             AutoEllipsis = true;
             Padding = new Padding(Theme.Px(4), 0, Theme.Px(20), 0);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            if (!primary) return;
+            BackColor = Enabled ? Theme.Accent : Theme.Card;
+            FlatAppearance.BorderColor = Enabled ? Theme.Accent : Theme.Border;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -63,7 +74,7 @@ namespace GammaNut.App.Controls
             DarkMenu.Apply(menu);
         }
 
-        public event System.EventHandler Chosen;
+        public event EventHandler Chosen;
 
         public object Choice { get; private set; }
 
@@ -75,7 +86,7 @@ namespace GammaNut.App.Controls
             item.Click += delegate
             {
                 Select(value);
-                if (Chosen != null) Chosen(this, System.EventArgs.Empty);
+                if (Chosen != null) Chosen(this, EventArgs.Empty);
             };
             menu.Items.Add(item);
         }
@@ -91,7 +102,7 @@ namespace GammaNut.App.Controls
             }
         }
 
-        protected override void OnClick(System.EventArgs e)
+        protected override void OnClick(EventArgs e)
         {
             base.OnClick(e);
             menu.MinimumSize = new Size(Width, 0);

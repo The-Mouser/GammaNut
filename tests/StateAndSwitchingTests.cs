@@ -18,15 +18,19 @@ public class StateAndSwitchingTests
 
         public IList<DisplayInfo> GetDisplays() { return Displays; }
 
-        public ApplyProblems Apply(DisplayInfo display, ColorSettings settings)
+        public readonly List<string> Calls = new List<string>();
+        public bool RefusesCurves;
+
+        public ApplyProblems Apply(DisplayInfo display, ColorSettings settings, bool withCurve)
         {
+            Calls.Add(display.Id + (withCurve ? " with curve" : ""));
             Screen[display.Id] = settings;
-            return ApplyProblems.None;
+            return withCurve && RefusesCurves ? ApplyProblems.CurveRefused : ApplyProblems.None;
         }
 
-        public bool IsApplied(DisplayInfo display, ColorSettings settings)
+        public bool HasCurve(DisplayInfo display, ColorSettings settings)
         {
-            return Screen.TryGetValue(display.Id, out ColorSettings shown) && shown.Equals(settings);
+            return Screen.TryGetValue(display.Id, out ColorSettings shown) && shown.HasSameCurve(settings);
         }
     }
 
@@ -37,6 +41,22 @@ public class StateAndSwitchingTests
     public StateAndSwitchingTests()
     {
         switcher = new ProfileSwitcher(driver, state);
+    }
+
+    /// <summary>What the monitors show once every waiting change has gone out.</summary>
+    private Dictionary<string, ColorSettings> Shown
+    {
+        get
+        {
+            switcher.Flush();
+            return driver.Screen;
+        }
+    }
+
+    private static ColorSettings Brighter(int brightness)
+    {
+        ChannelSettings channel = new ChannelSettings(brightness, 50, 100);
+        return new ColorSettings(channel, channel, channel, 50, 0);
     }
 
     private ColorSettings Add(int slot, int vibrance, params string[] displays)
@@ -64,9 +84,9 @@ public class StateAndSwitchingTests
         switcher.Activate(1);
         switcher.Activate(2);
         switcher.SwitchBack();
-        Assert.Equal(one, driver.Screen["left"]);
+        Assert.Equal(one, Shown["left"]);
         switcher.SwitchBack();
-        Assert.Equal(two, driver.Screen["left"]);
+        Assert.Equal(two, Shown["left"]);
     }
 
     [Fact]
@@ -75,10 +95,10 @@ public class StateAndSwitchingTests
         ColorSettings one = Add(1, 60);
         switcher.Activate(1);
         switcher.SwitchBack();
-        Assert.Equal(ColorSettings.Default, driver.Screen["left"]);
+        Assert.Equal(ColorSettings.Default, Shown["left"]);
         Assert.Equal(0, state.ActiveSlot);
         switcher.SwitchBack();
-        Assert.Equal(one, driver.Screen["left"]);
+        Assert.Equal(one, Shown["left"]);
     }
 
     [Fact]
@@ -98,10 +118,10 @@ public class StateAndSwitchingTests
     {
         Add(1, 90, "right");
         switcher.Activate(1);
-        Assert.False(driver.Screen.ContainsKey("left"));
+        Assert.False(Shown.ContainsKey("left"));
         switcher.ApplyDefaults();
-        Assert.False(driver.Screen.ContainsKey("left"));
-        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+        Assert.False(Shown.ContainsKey("left"));
+        Assert.Equal(ColorSettings.Default, Shown["right"]);
     }
 
     [Fact]
@@ -110,9 +130,9 @@ public class StateAndSwitchingTests
         driver.Displays.Add(new DisplayInfo { Id = "chat", DeviceName = "3", FriendlyName = "Chat" });
         ColorSettings game = Add(1, 90, "left", "right");
         switcher.Activate(1);
-        Assert.Equal(game, driver.Screen["left"]);
-        Assert.Equal(game, driver.Screen["right"]);
-        Assert.False(driver.Screen.ContainsKey("chat"));
+        Assert.Equal(game, Shown["left"]);
+        Assert.Equal(game, Shown["right"]);
+        Assert.False(Shown.ContainsKey("chat"));
     }
 
     [Fact]
@@ -122,11 +142,11 @@ public class StateAndSwitchingTests
         switcher.Activate(1);
         switcher.Activate(2);
         switcher.SwitchBack();
-        Assert.Equal(game, driver.Screen["left"]);
-        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+        Assert.Equal(game, Shown["left"]);
+        Assert.Equal(ColorSettings.Default, Shown["right"]);
         switcher.SwitchBack();
-        Assert.Equal(game, driver.Screen["left"]);
-        Assert.Equal(chat, driver.Screen["right"]);
+        Assert.Equal(game, Shown["left"]);
+        Assert.Equal(chat, Shown["right"]);
     }
 
     [Fact]
@@ -136,11 +156,11 @@ public class StateAndSwitchingTests
         Add(2, 90);
         switcher.Activate(1);
         switcher.Activate(2);
-        state.Get(2).Settings = ColorSettings.Default;
-        switcher.Activate(2);
+        switcher.Preview(ColorSettings.Default);
+        switcher.Preview(Brighter(60));
         switcher.Activate(2);
         switcher.SwitchBack();
-        Assert.Equal(one, driver.Screen["left"]);
+        Assert.Equal(one, Shown["left"]);
     }
 
     [Fact]
@@ -152,12 +172,12 @@ public class StateAndSwitchingTests
         driver.Displays.RemoveAt(1);
         driver.Screen.Clear();
         switcher.Reapply();
-        Assert.Empty(driver.Screen);
+        Assert.Empty(Shown);
         right.DeviceName = "7";
         driver.Displays.Insert(0, right);
         switcher.Reapply();
-        Assert.Equal(game, driver.Screen["right"]);
-        Assert.False(driver.Screen.ContainsKey("left"));
+        Assert.Equal(game, Shown["right"]);
+        Assert.False(Shown.ContainsKey("left"));
     }
 
     [Fact]
@@ -166,15 +186,16 @@ public class StateAndSwitchingTests
         ColorSettings one = Add(1, 90);
         switcher.Activate(1);
         switcher.MoveToDisplays(1, new[] { "right" });
-        Assert.Equal(ColorSettings.Default, driver.Screen["left"]);
-        Assert.Equal(one, driver.Screen["right"]);
+        Assert.Equal(ColorSettings.Default, Shown["left"]);
+        Assert.Equal(one, Shown["right"]);
     }
 
     [Fact]
     public void AMissingMonitorIsReportedAndChangesNothing()
     {
         Add(1, 90, "gone");
-        Assert.Equal(ApplyProblems.NoDisplay, switcher.Activate(1));
+        Assert.False(switcher.Activate(1));
+        Assert.False(switcher.HasWork);
         Assert.Equal(0, state.ActiveSlot);
     }
 
@@ -186,37 +207,154 @@ public class StateAndSwitchingTests
         switcher.Activate(2);
         driver.Screen.Clear();
         switcher.Reapply();
-        Assert.Equal(left, driver.Screen["left"]);
-        Assert.Equal(right, driver.Screen["right"]);
+        Assert.Equal(left, Shown["left"]);
+        Assert.Equal(right, Shown["right"]);
     }
 
     [Fact]
     public void RepairTouchesOnlyWhatChanged()
     {
         Add(1, 60);
+        state.Get(1).Settings = Brighter(70);
         switcher.Activate(1);
+        switcher.Flush();
         Assert.Equal(0, switcher.RepairIfChanged());
+        Assert.False(switcher.HasWork);
         driver.Screen["right"] = ColorSettings.Default;
+        driver.Calls.Clear();
         Assert.Equal(1, switcher.RepairIfChanged());
+        switcher.Flush();
+        Assert.Equal(new[] { "right with curve" }, driver.Calls);
     }
 
     [Fact]
     public void RepairGivesWayToAProgramThatKeepsChangingTheColors()
     {
         Add(1, 60);
+        state.Get(1).Settings = Brighter(70);
         switcher.Activate(1);
+        switcher.Flush();
         for (int i = 0; i < ProfileSwitcher.MaxRepairsInARow; i++)
         {
             driver.Screen["right"] = ColorSettings.Default;
             Assert.Equal(1, switcher.RepairIfChanged());
+            switcher.Flush();
         }
         driver.Screen["right"] = ColorSettings.Default;
         Assert.Equal(0, switcher.RepairIfChanged());
-        Assert.Equal(ColorSettings.Default, driver.Screen["right"]);
+        Assert.False(switcher.HasWork);
 
         switcher.Activate(1);
+        switcher.Flush();
         driver.Screen["right"] = ColorSettings.Default;
         Assert.Equal(1, switcher.RepairIfChanged());
+    }
+
+    [Fact]
+    public void AChangeShowsAtOnceButIsKeptOnlyOnApply()
+    {
+        ColorSettings saved = Add(1, 60);
+        switcher.Activate(1);
+        switcher.Preview(Brighter(70));
+        Assert.Equal(Brighter(70), Shown["left"]);
+        Assert.Equal(saved, state.Get(1).Settings);
+        Assert.Equal(saved, AppState.FromText(state.ToText()).Get(1).Shown);
+        Assert.Equal(saved, ProfileShare.Import(ProfileShare.Export(state.Configured))[0].Shown);
+
+        state.Get(1).ApplyPreview();
+        Assert.Equal(Brighter(70), AppState.FromText(state.ToText()).Get(1).Settings);
+        Assert.Null(state.Get(1).Preview);
+    }
+
+    [Fact]
+    public void CancelPutsTheAppliedSettingsBack()
+    {
+        ColorSettings saved = Add(1, 60);
+        switcher.Activate(1);
+        switcher.Preview(Brighter(70));
+        switcher.Flush();
+        switcher.DropPreview(1);
+        Assert.Equal(saved, Shown["left"]);
+        Assert.Null(state.Get(1).Preview);
+    }
+
+    [Fact]
+    public void MovingASliderBackLeavesNothingToApply()
+    {
+        ColorSettings saved = Add(1, 60);
+        switcher.Activate(1);
+        switcher.Preview(Brighter(70));
+        switcher.Preview(saved);
+        Assert.Null(state.Get(1).Preview);
+        Assert.Equal(saved, Shown["left"]);
+    }
+
+    [Fact]
+    public void EachProfileKeepsItsOwnPreviewWhileComparing()
+    {
+        Add(1, 60);
+        ColorSettings two = Add(2, 90);
+        switcher.Activate(1);
+        switcher.Preview(Brighter(70));
+        switcher.Activate(2);
+        Assert.Equal(two, Shown["left"]);
+        switcher.SwitchBack();
+        Assert.Equal(Brighter(70), Shown["left"]);
+    }
+
+    [Fact]
+    public void ManySwitchesInARowCostTheDriverOneUpdate()
+    {
+        Add(1, 60);
+        ColorSettings two = Add(2, 90);
+        for (int i = 0; i < 300; i++) switcher.Activate(1 + i % 2);
+        Assert.Empty(driver.Calls);
+        switcher.Flush();
+        Assert.Equal(new[] { "left with curve", "right with curve" }, driver.Calls);
+        Assert.Equal(two, driver.Screen["left"]);
+        switcher.Flush();
+        Assert.Equal(2, driver.Calls.Count);
+    }
+
+    [Fact]
+    public void PressesThatWaitStillCountOneByOne()
+    {
+        ColorSettings one = Add(1, 60);
+        Add(2, 90);
+        switcher.ActivateNext();
+        switcher.ActivateNext();
+        switcher.SwitchBack();
+        Assert.Equal(1, state.ActiveSlot);
+        Assert.Equal(one, Shown["left"]);
+    }
+
+    [Fact]
+    public void TheCurveIsLeftAloneWhenOnlyVibranceChanges()
+    {
+        Add(1, 60, "left");
+        switcher.Activate(1);
+        switcher.Flush();
+        driver.Calls.Clear();
+        switcher.Preview(new ColorSettings(ChannelSettings.Default, ChannelSettings.Default, ChannelSettings.Default, 80, 0));
+        switcher.Flush();
+        switcher.Preview(Brighter(60));
+        switcher.Preview(new ColorSettings(Brighter(60).Red, Brighter(60).Red, Brighter(60).Red, 10, 0));
+        switcher.Flush();
+        Assert.Equal(new[] { "left", "left with curve" }, driver.Calls);
+    }
+
+    [Fact]
+    public void ARefusedCurveStaysReportedWhileVibranceMoves()
+    {
+        Add(1, 60);
+        driver.RefusesCurves = true;
+        switcher.Activate(1);
+        Assert.Equal(ApplyProblems.CurveRefused, switcher.Flush());
+        switcher.Preview(new ColorSettings(ChannelSettings.Default, ChannelSettings.Default, ChannelSettings.Default, 80, 0));
+        Assert.Equal(ApplyProblems.CurveRefused, switcher.Flush());
+        driver.RefusesCurves = false;
+        switcher.Preview(Brighter(60));
+        Assert.Equal(ApplyProblems.None, switcher.Flush());
     }
 
     [Fact]
@@ -225,7 +363,7 @@ public class StateAndSwitchingTests
         Add(1, 90);
         switcher.Activate(1);
         switcher.Delete(1);
-        Assert.Equal(ColorSettings.Default, driver.Screen["left"]);
+        Assert.Equal(ColorSettings.Default, Shown["left"]);
         Assert.Empty(state.Configured);
         Assert.Equal(0, state.Previous.ActiveSlot);
     }
@@ -286,6 +424,52 @@ public class StateAndSwitchingTests
             ProfileStore store = new ProfileStore(path);
             Assert.Empty(store.Load().Configured);
             Assert.True(File.Exists(store.DamagedCopy));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void ALockedSettingsFileIsNeitherFatalNorOverwritten()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "settings.txt");
+            Add(1, 60);
+            Assert.True(new ProfileStore(path).Save(state));
+            string saved = File.ReadAllText(path);
+
+            ProfileStore store = new ProfileStore(path);
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Empty(store.Load().Configured);
+                Assert.NotNull(store.Problem);
+            }
+            Assert.False(store.CanSave);
+            Assert.False(store.Save(new AppState()));
+            Assert.Equal(saved, File.ReadAllText(path));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void AStartThatEndedAbruptlyIsNoticedOnce()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(folder, "starting.txt");
+        try
+        {
+            StartGuard first = new StartGuard(path);
+            Assert.False(first.LastRunBroke);
+            first.Begin();
+            Assert.True(new StartGuard(path).LastRunBroke);
+
+            StartGuard third = new StartGuard(path);
+            Assert.False(third.LastRunBroke);
+            third.Begin();
+            third.End();
+            Assert.False(new StartGuard(path).LastRunBroke);
         }
         finally { Directory.Delete(folder, true); }
     }

@@ -17,7 +17,23 @@ namespace GammaNut.Core
         /// <summary>The monitors this profile changes. Empty means every monitor.</summary>
         public IList<string> DisplayIds = new string[0];
 
+        /// <summary>The applied settings: the ones that are saved, exported and used after a restart.</summary>
         public ColorSettings Settings = ColorSettings.Default;
+
+        /// <summary>Changes that are on screen but not applied yet, or null. No file ever holds them.</summary>
+        public ColorSettings Preview;
+
+        /// <summary>What a monitor shows while it has this profile.</summary>
+        public ColorSettings Shown
+        {
+            get { return Preview ?? Settings; }
+        }
+
+        public void ApplyPreview()
+        {
+            Settings = Shown;
+            Preview = null;
+        }
 
         public bool Covers(string displayId)
         {
@@ -31,7 +47,9 @@ namespace GammaNut.Core
 
         public Profile Clone()
         {
-            return (Profile)MemberwiseClone();
+            Profile copy = (Profile)MemberwiseClone();
+            copy.Preview = null;
+            return copy;
         }
 
         /// <summary>

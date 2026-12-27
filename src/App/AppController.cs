@@ -16,11 +16,13 @@ namespace GammaNut.App
     /// </summary>
     internal sealed class AppController : ApplicationContext
     {
-        // Fast enough to look instant while dragging, slow enough not to flood the driver.
-        private const int ApplyIntervalMs = 25;
         private const int SaveDelayMs = 500;
-        private const int SettleDelayMs = 1500;
+        private const int MaxSaveDelayMs = 600000;
         private const int RepairIntervalMs = 2000;
+
+        // When Windows starts the app, the driver and the monitors get time to finish starting first.
+        private const int SignInDelayMs = 10000;
+        private const int GuardMs = 30000;
 
         private readonly ProfileStore store = new ProfileStore(Path.Combine(Program.DataFolder, "settings.txt"));
         private readonly AppState state;
@@ -30,16 +32,20 @@ namespace GammaNut.App
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly Control uiThread = new Control();
-        private readonly Timer applyTimer = new Timer { Interval = ApplyIntervalMs };
         private readonly Timer saveTimer = new Timer { Interval = SaveDelayMs };
-        private readonly Timer settleTimer = new Timer { Interval = SettleDelayMs };
         private readonly Timer repairTimer = new Timer { Interval = RepairIntervalMs };
+        private readonly Timer guardTimer = new Timer { Interval = GuardMs };
+        private readonly StartGuard guard = new StartGuard(Path.Combine(Program.DataFolder, "starting.txt"));
+        private readonly UpdateGate gate;
         private readonly List<string> refusedHotkeys = new List<string>();
         private readonly PluginServer plugin;
         private MainForm window;
         private SwitchNotice notice;
-        private bool applyPending;
-        private volatile bool away;
+        private ApplyProblems lastProblems;
+        private bool notConnected;
+        private bool switched = true;
+        private bool announce;
+        private bool guarded;
         private bool exiting;
 
         public AppController(int showMessage, bool startHidden)
@@ -52,11 +58,10 @@ namespace GammaNut.App
             hotkeys = new HotkeyWindow(showMessage);
             hotkeys.ShowRequested += delegate { ShowWindow(); };
 
-            applyTimer.Tick += delegate { ApplyEdit(); };
+            gate = new UpdateGate(BringUpToDate, ApplyAfterSettling);
             saveTimer.Tick += delegate { SaveNow(); };
-            settleTimer.Tick += delegate { ApplyAfterSettling(); };
-            repairTimer.Tick += delegate { if (!away && !settleTimer.Enabled) switcher.RepairIfChanged(); };
-            switcher.Changed += delegate { BuildMenu(); RefreshWindow(); SaveSoon(); };
+            repairTimer.Tick += delegate { if (gate.IsOpen && switcher.RepairIfChanged() > 0) gate.Request(); };
+            guardTimer.Tick += delegate { guardTimer.Stop(); guard.End(); };
 
             DarkMenu.Apply(menu);
             tray.Icon = LoadIcon(SystemInformation.SmallIconSize);
@@ -67,13 +72,19 @@ namespace GammaNut.App
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             SystemEvents.PowerModeChanged += OnPowerChanged;
             SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.SessionEnding += OnSessionEnding;
 
-            RegisterHotkeys();
-            repairTimer.Enabled = state.KeepApplied;
-            RestoreLastProfile();
-            BuildMenu();
+            LeftOffAfterCrash = guard.LastRunBroke && state.ApplyAtStart && state.ActiveSlot != 0;
+            if (guard.LastRunBroke || !state.ApplyAtStart)
+            {
+                state.Current = new Layout();
+                state.Previous = new Layout();
+            }
             plugin = new PluginServer(delegate { return PluginProtocol.Describe(state); }, RunPluginCommand);
-            if (!startHidden || state.Configured.Count == 0) ShowWindow();
+            RegisterHotkeys();
+            if (startHidden) gate.Settle(SignInDelayMs);
+            else ApplyAfterSettling();
+            if (!startHidden || state.Configured.Count == 0 || LeftOffAfterCrash) ShowWindow();
             if (store.DamagedCopy != null)
             {
                 Tell("Your settings file could not be read, so GammaNut started fresh. The old file was kept as "
@@ -92,11 +103,29 @@ namespace GammaNut.App
         }
 
         /// <summary>What went wrong the last time settings were applied.</summary>
-        public ApplyProblems Problems { get; private set; }
-
-        public bool HasNvidiaDriver
+        public ApplyProblems Problems
         {
-            get { return driver.HasNvidiaDriver; }
+            get { return notConnected ? ApplyProblems.NoDisplay : lastProblems; }
+        }
+
+        public bool IsNvidiaMissing
+        {
+            get { return driver.IsNvidiaMissing; }
+        }
+
+        /// <summary>Changes are held back until Windows and the monitors are ready.</summary>
+        public bool IsWaiting
+        {
+            get { return !gate.IsOpen; }
+        }
+
+        /// <summary>The last run ended abruptly just after it changed colors, so its profile was left off.</summary>
+        public bool LeftOffAfterCrash { get; private set; }
+
+        /// <summary>Why profiles cannot be read or saved, or null.</summary>
+        public string StorageProblem
+        {
+            get { return store.Problem; }
         }
 
         /// <summary>Hotkeys that another program already owns, for the window to mention.</summary>
@@ -113,38 +142,78 @@ namespace GammaNut.App
             }
         }
 
-        // Switching. These run from the window, the tray menu and the hotkeys alike.
+        // Switching. The state changes at once. The driver, the window and the tray follow through the gate.
 
         public void Activate(int slot)
         {
-            driver.ForgetDisplays();
-            Finish(switcher.Activate(slot));
+            gate.UserIsHere();
+            Switch(delegate { return switcher.Activate(slot); });
         }
 
         public void ApplyDefaults()
         {
-            Finish(switcher.ApplyDefaults());
+            gate.UserIsHere();
+            Switch(switcher.ApplyDefaults);
         }
 
-        private void Finish(ApplyProblems problems)
+        private void SwitchByHotkey(Func<bool> change)
         {
-            applyPending = false;
-            Problems = problems;
+            announce = true;
+            Switch(change);
+        }
+
+        private void Switch(Func<bool> change)
+        {
+            LeftOffAfterCrash = false;
+            switched = true;
+            notConnected = !change();
+            SaveSoon();
+            gate.Request();
+        }
+
+        /// <summary>Brings the monitors, the window, the tray and the stream deck in line with the state.</summary>
+        private void BringUpToDate()
+        {
+            bool open = gate.IsOpen;
+            if (open && switcher.HasWork)
+            {
+                // Looks at the monitors afresh, since HDR or its white level may have changed since the last switch.
+                if (switched) driver.ForgetDisplays();
+                if (!guarded)
+                {
+                    guarded = true;
+                    guard.Begin();
+                    guardTimer.Start();
+                }
+                lastProblems = switcher.Flush();
+                repairTimer.Enabled = state.KeepApplied;
+            }
             RefreshWindow();
+            if (switched)
+            {
+                switched = false;
+                BuildMenu();
+                plugin.Publish();
+            }
+            if (announce && open && state.ShowNameOnSwitch) ShowNotice();
+            announce = false;
         }
 
-        private void SwitchByHotkey(Func<ApplyProblems> change)
+        /// <summary>Stops everything that runs by itself, so that an error cannot repeat without the user.</summary>
+        public void StopAfterError()
         {
-            away = false;
-            // Looks at the monitors afresh, since HDR or its white level may have changed since the last switch.
-            driver.ForgetDisplays();
-            Finish(change());
-            plugin.Publish();
-            if (!state.ShowNameOnSwitch) return;
+            gate.Cancel();
+            repairTimer.Stop();
+        }
+
+        private void ShowNotice()
+        {
+            if (WindowsSettings.IsFullScreenGameRunning) return;
             Profile active = state.Get(state.ActiveSlot);
             if (notice == null) notice = new SwitchNotice();
-            notice.ShowOn(NoticeDisplay(active), Problems == ApplyProblems.NoDisplay ? "Monitor not connected"
-                : active == null ? "NVIDIA defaults" : active.Name, true);
+            notice.ShowOn(NoticeDisplay(active), notConnected ? "Monitor not connected"
+                : active == null ? "NVIDIA defaults"
+                : active.Preview != null ? active.Name + " (not applied)" : active.Name, true);
         }
 
         /// <summary>The main monitor when the profile covers it, or else the first one it does cover.</summary>
@@ -167,7 +236,8 @@ namespace GammaNut.App
             else if (state.Get(slot) != null) SwitchByHotkey(delegate { return switcher.Activate(slot); });
         }
 
-        // Editing. The active profile is always the one being edited, so every change shows at once.
+        // Editing. The active profile is always the one being edited, so every change shows at once. Colors stay a
+        // preview until they are applied. Until then each profile keeps its own, so two can be compared.
 
         public void AddProfile()
         {
@@ -176,37 +246,55 @@ namespace GammaNut.App
             state.Put(new Profile { Slot = slot, Name = "Profile " + slot, Hotkey = state.SuggestHotkey(slot) });
             RegisterHotkeys();
             Activate(slot);
+            // The window selects the new name next, so it cannot wait for the gate.
+            RefreshWindow();
         }
 
         public void DeleteActiveProfile()
         {
-            switcher.Delete(state.ActiveSlot);
+            gate.UserIsHere();
+            Switch(delegate { switcher.Delete(state.ActiveSlot); return true; });
             RegisterHotkeys();
         }
 
-        public void Edit(ColorSettings settings)
+        public void Preview(ColorSettings settings)
         {
-            Profile profile = state.Get(state.ActiveSlot);
-            if (profile == null) return;
-            profile.Settings = settings;
-            applyPending = true;
-            // The first change applies now. Further ones within the interval collapse into the latest.
-            if (!applyTimer.Enabled)
-            {
-                ApplyEdit();
-                applyTimer.Start();
-            }
-            SaveSoon();
+            gate.UserIsHere();
+            notConnected = !switcher.Preview(settings);
+            gate.Request();
         }
 
-        private void ApplyEdit()
+        public void ApplyPreview()
         {
-            if (!applyPending)
+            state.Get(state.ActiveSlot).ApplyPreview();
+            SaveNow();
+            RefreshWindow();
+        }
+
+        public void CancelPreview()
+        {
+            gate.UserIsHere();
+            switcher.DropPreview(state.ActiveSlot);
+            gate.Request();
+        }
+
+        /// <summary>Offers to apply what is still a preview. Returns false when the user wants to stay.</summary>
+        private bool AskAboutPreviews()
+        {
+            List<Profile> open = state.Configured.FindAll(delegate(Profile p) { return p.Preview != null; });
+            if (open.Count == 0) return true;
+            string names = string.Join(", ", open.ConvertAll(delegate(Profile p) { return "\"" + p.Name + "\""; }));
+            DialogResult answer = MessageBox.Show("Apply your color changes to " + names + "?", "GammaNut",
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return false;
+            foreach (Profile profile in open)
             {
-                applyTimer.Stop();
-                return;
+                if (answer == DialogResult.Yes) profile.ApplyPreview();
+                else switcher.DropPreview(profile.Slot);
             }
-            Finish(switcher.Activate(state.ActiveSlot));
+            SaveSoon();
+            gate.Request();
+            return true;
         }
 
         public void Rename(string name)
@@ -221,7 +309,8 @@ namespace GammaNut.App
 
         public void MoveToDisplays(IList<string> displayIds)
         {
-            Finish(switcher.MoveToDisplays(state.ActiveSlot, displayIds));
+            gate.UserIsHere();
+            Switch(delegate { return switcher.MoveToDisplays(state.ActiveSlot, displayIds); });
         }
 
         // Hotkeys.
@@ -256,7 +345,7 @@ namespace GammaNut.App
             BuildMenu();
         }
 
-        private void Register(Hotkey hotkey, Func<ApplyProblems> change)
+        private void Register(Hotkey hotkey, Func<bool> change)
         {
             if (hotkey.IsEmpty) return;
             if (!hotkeys.Register(hotkey, delegate { SwitchByHotkey(change); })) refusedHotkeys.Add(hotkey.ToString());
@@ -367,13 +456,23 @@ namespace GammaNut.App
                 window = new MainForm(this);
                 window.FormClosing += delegate(object sender, FormClosingEventArgs e)
                 {
-                    if (e.CloseReason != CloseReason.UserClosing || exiting) return;
-                    e.Cancel = state.OnClose != WindowAction.Exit;
-                    Leave(state.OnClose);
+                    if (exiting || e.CloseReason == CloseReason.WindowsShutDown) return;
+                    if (e.CloseReason != CloseReason.UserClosing)
+                    {
+                        // The Task Manager wants the whole app to end, not just this window.
+                        Exit();
+                        return;
+                    }
+                    bool leave = AskAboutPreviews();
+                    e.Cancel = !leave || state.OnClose != WindowAction.Exit;
+                    if (leave) Leave(state.OnClose);
                 };
                 window.Resize += delegate
                 {
-                    if (window.WindowState == FormWindowState.Minimized) Leave(state.OnMinimize);
+                    if (window.WindowState != FormWindowState.Minimized) return;
+                    // Going to the tray keeps previews, so they can be judged on the whole screen.
+                    if (state.OnMinimize != WindowAction.Exit || AskAboutPreviews()) Leave(state.OnMinimize);
+                    else window.WindowState = FormWindowState.Normal;
                 };
             }
             driver.ForgetDisplays();
@@ -418,7 +517,7 @@ namespace GammaNut.App
             AddMenuItem("NVIDIA defaults", state.DefaultsHotkey, state.ActiveSlot == 0, delegate { ApplyDefaults(); });
             menu.Items.Add(new ToolStripSeparator());
             AddMenuItem("Open GammaNut", Hotkey.None, false, delegate { ShowWindow(); });
-            AddMenuItem("Exit", Hotkey.None, false, delegate { Exit(); });
+            AddMenuItem("Exit", Hotkey.None, false, delegate { if (AskAboutPreviews()) Exit(); });
 
             Profile active = state.Get(state.ActiveSlot);
             tray.Text = "GammaNut: " + (active == null ? "NVIDIA defaults" : active.Name);
@@ -433,73 +532,69 @@ namespace GammaNut.App
             menu.Items.Add(item);
         }
 
-        private void RestoreLastProfile()
-        {
-            if (state.ApplyAtStart)
-            {
-                switcher.Reapply();
-                return;
-            }
-            state.Current = new Layout();
-            state.Previous = new Layout();
-        }
-
         public void SaveSoon()
         {
             saveTimer.Stop();
+            saveTimer.Interval = SaveDelayMs;
             saveTimer.Start();
         }
 
         private void SaveNow()
         {
             saveTimer.Stop();
-            store.Save(state);
+            string before = store.Problem;
+            if (!store.Save(state) && store.CanSave)
+            {
+                // Another program may hold the file for a moment. Each attempt waits longer than the last.
+                saveTimer.Interval = Math.Min(saveTimer.Interval * 4, MaxSaveDelayMs);
+                saveTimer.Start();
+            }
+            if (store.Problem != before) RefreshWindow();
             // The plugin hears about edits at the same calm pace, not on every step of a drag.
             plugin.Publish();
         }
 
-        // Windows wipes the curve on these events. The delay lets the monitors settle first. The events may
-        // arrive on another thread.
+        // Windows wipes the curve on these events. They may arrive on another thread.
 
         private void OnDisplayChanged(object sender, EventArgs e)
         {
-            Settle();
+            RunOnUiThread(delegate { driver.ForgetDisplays(); gate.Settle(); });
         }
 
         private void OnPowerChanged(object sender, PowerModeChangedEventArgs e)
         {
-            // The driver is left alone while the PC goes to sleep and until its monitors are back.
-            if (e.Mode == PowerModes.Suspend) away = true;
-            if (e.Mode != PowerModes.Resume) return;
-            away = false;
-            Settle();
+            if (e.Mode == PowerModes.Suspend) RunOnUiThread(delegate { gate.Leave(Away.Asleep); });
+            if (e.Mode == PowerModes.Resume) RunOnUiThread(delegate { gate.Return(Away.Asleep); });
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect) away = true;
-            if (e.Reason != SessionSwitchReason.SessionUnlock && e.Reason != SessionSwitchReason.ConsoleConnect) return;
-            away = false;
-            Settle();
+            switch (e.Reason)
+            {
+                case SessionSwitchReason.SessionLock: RunOnUiThread(delegate { gate.Leave(Away.Locked); }); break;
+                case SessionSwitchReason.ConsoleDisconnect: RunOnUiThread(delegate { gate.Leave(Away.Disconnected); }); break;
+                case SessionSwitchReason.ConsoleConnect: RunOnUiThread(delegate { gate.Return(Away.Disconnected); }); break;
+                // Nobody can unlock a PC that sleeps or a session that is not on show.
+                case SessionSwitchReason.SessionUnlock: RunOnUiThread(delegate { gate.Return(Away.Locked | Away.Asleep | Away.Disconnected); }); break;
+            }
+        }
+
+        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            guard.End();
+        }
+
+        private void RunOnUiThread(MethodInvoker action)
+        {
+            if (uiThread.InvokeRequired) uiThread.BeginInvoke(action);
+            else if (uiThread.IsHandleCreated) action();
         }
 
         private void ApplyAfterSettling()
         {
-            settleTimer.Stop();
-            if (away) return;
             driver.ForgetDisplays();
             switcher.Reapply();
-            RefreshWindow();
-        }
-
-        private void Settle()
-        {
-            if (!uiThread.IsHandleCreated) return;
-            uiThread.BeginInvoke(new MethodInvoker(delegate
-            {
-                settleTimer.Stop();
-                settleTimer.Start();
-            }));
+            gate.Request();
         }
 
         protected override void Dispose(bool disposing)
@@ -509,15 +604,17 @@ namespace GammaNut.App
                 SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
                 SystemEvents.PowerModeChanged -= OnPowerChanged;
                 SystemEvents.SessionSwitch -= OnSessionSwitch;
+                SystemEvents.SessionEnding -= OnSessionEnding;
                 if (saveTimer.Enabled) SaveNow();
                 tray.Visible = false;
                 tray.Dispose();
                 hotkeys.Dispose();
                 plugin.Dispose();
-                applyTimer.Dispose();
+                gate.Dispose();
                 saveTimer.Dispose();
-                settleTimer.Dispose();
                 repairTimer.Dispose();
+                guardTimer.Dispose();
+                guard.End();
                 menu.Dispose();
                 if (notice != null) notice.Dispose();
                 if (window != null) window.Dispose();
